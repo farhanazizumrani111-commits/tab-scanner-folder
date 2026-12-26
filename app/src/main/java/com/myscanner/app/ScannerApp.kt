@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,10 +33,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -61,19 +62,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Things that need another app or an Android screen. */
 class ScannerActions(
     val scan: () -> Unit,
+    val scanAgain: () -> Unit,
     val addPhotos: () -> Unit,
     val addPdf: () -> Unit,
     val choosePlace: (name: String, small: Boolean) -> Unit,
@@ -85,6 +93,7 @@ class ScannerActions(
 @Composable
 fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
     val screen by viewModel.screen.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("Scan ${LocalDate.now()}") }
@@ -125,6 +134,7 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
                     viewModel.startNew()
                     name = "Scan ${LocalDate.now()}"
                 })
+                Screen.ADDED -> AddedScreen(viewModel, actions, snackbar)
                 Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
                 Screen.PAGE -> PageScreen(viewModel, snackbar)
                 Screen.SAVE -> SaveScreen(
@@ -151,6 +161,7 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
                 Screen.READ -> ReaderScreen(viewModel, snackbar)
             }
         }
+        PleaseWait(busy)
     }
 }
 
@@ -165,7 +176,6 @@ fun ScreenFrame(
     bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val busy by viewModel.busy.collectAsStateWithLifecycle()
     Scaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -185,21 +195,37 @@ fun ScreenFrame(
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
             content(padding)
-            busy?.let { doing ->
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    // Under the title bar, or at the bottom on the front page, where it covers no title.
-                    modifier = if (showTopBar) {
-                        Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding())
-                    } else {
-                        Modifier.fillMaxWidth().align(Alignment.BottomCenter).navigationBarsPadding()
-                    },
-                ) {
-                    Column {
-                        Text("$doing…", Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                }
+        }
+    }
+}
+
+/** A large "Please wait" over the whole screen. Very short jobs finish before it appears, so it never flashes. */
+@Composable
+private fun PleaseWait(doing: String?) {
+    var shown by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(doing) {
+        if (doing != null && shown == null) delay(150)
+        shown = doing
+    }
+    val text = shown ?: return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
+            // Taps do nothing until the work is done.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 12.dp, modifier = Modifier.padding(32.dp)) {
+            Column(
+                modifier = Modifier.widthIn(max = 420.dp).padding(horizontal = 32.dp, vertical = 36.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Assertive },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(72.dp), strokeWidth = 7.dp)
+                Text("Please wait", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                Text("$text…", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             }
         }
     }

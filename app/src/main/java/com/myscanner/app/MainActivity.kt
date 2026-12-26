@@ -25,6 +25,9 @@ class MainActivity : ComponentActivity() {
     /** True while another screen that we opened is in front, such as the camera or a file picker. */
     private var openedAnotherScreen = false
 
+    /** True while the last page is being taken again. */
+    private var replaceLast = false
+
     /** The choices to use once the user has picked where to save. */
     private var saveName = ""
     private var saveSmall = false
@@ -33,7 +36,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
                 val scanned = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-                viewModel.addFiles(scanned?.pages.orEmpty().map { it.imageUri }, PageLook.NATURAL)
+                viewModel.addScan(scanned?.pages.orEmpty().map { it.imageUri }, replaceLast)
             }
         }
 
@@ -59,10 +62,12 @@ class MainActivity : ComponentActivity() {
         } else {
             saveName = savedInstanceState.getString("saveName", "")
             saveSmall = savedInstanceState.getBoolean("saveSmall")
+            replaceLast = savedInstanceState.getBoolean("replaceLast")
         }
 
         val actions = ScannerActions(
-            scan = ::startScan,
+            scan = { startScan(again = false) },
+            scanAgain = { startScan(again = true) },
             addPhotos = {
                 launch {
                     photoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -96,22 +101,29 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString("saveName", saveName)
         outState.putBoolean("saveSmall", saveSmall)
+        outState.putBoolean("replaceLast", replaceLast)
     }
 
     override fun onResume() {
         super.onResume()
         openedAnotherScreen = false
+        viewModel.waitForCamera(false)
         viewModel.refreshUpdatePermission()
     }
 
     override fun onStop() {
         super.onStop()
+        viewModel.waitForCamera(false)
         if (!openedAnotherScreen && !isChangingConfigurations) viewModel.appHidden()
     }
 
-    private fun startScan() {
+    private fun startScan(again: Boolean) {
+        replaceLast = again
+        viewModel.waitForCamera(true)
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
+            // One page at a time. The app then asks in large letters whether there is another page.
+            .setPageLimit(1)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             // Finds the paper, cuts it out and straightens it. The fuller modes also improve the picture on their own,
             // which makes pale writing fade, so PageCleaner does that part.
@@ -123,6 +135,7 @@ class MainActivity : ComponentActivity() {
                 launch { scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
             }
             .addOnFailureListener {
+                viewModel.waitForCamera(false)
                 viewModel.showMessage("The scanner is not ready. Check your internet connection and try again.")
             }
     }
@@ -161,6 +174,7 @@ class MainActivity : ComponentActivity() {
             open()
         } catch (_: ActivityNotFoundException) {
             openedAnotherScreen = false
+            viewModel.waitForCamera(false)
             viewModel.showMessage("No app on this device can do that.")
         }
     }

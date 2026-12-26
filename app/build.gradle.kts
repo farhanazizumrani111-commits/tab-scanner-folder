@@ -57,5 +57,8 @@ dependencies {
     // On-device document scanner. No API key or account needed.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
+    // Reads which way the text runs, to turn pages upright. Also on the device and without a key.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+
     testImplementation("junit:junit:4.13.2")
 }

@@ -83,16 +83,22 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        if (pages.isEmpty()) "No pages yet. Add some here." else "Tap a page to change its look, turn or move it.",
+                        if (pages.isEmpty()) "No pages yet. Start here." else "Tap a page to change it.",
                         style = MaterialTheme.typography.bodyLarge,
+                    )
+                    DepthButton(
+                        text = if (pages.isEmpty()) "Take a photo" else "Take another page",
+                        icon = R.drawable.ic_add_page,
+                        onClick = actions.scan,
+                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                        enabled = busy == null,
                     )
                     Row(
                         modifier = Modifier.widthIn(max = 640.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AddButton(R.drawable.ic_camera, "Camera", busy == null, actions.scan)
-                        AddButton(R.drawable.ic_image, "Photos", busy == null, actions.addPhotos)
-                        AddButton(R.drawable.ic_document, "PDF", busy == null, actions.addPdf)
+                        AddButton(R.drawable.ic_image, "Add photos", busy == null, actions.addPhotos)
+                        AddButton(R.drawable.ic_document, "Add a PDF", busy == null, actions.addPdf)
                     }
                 }
             }
@@ -178,15 +184,18 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
                             Tool(painterResource(R.drawable.ic_rotate), "Turn", ready) {
                                 path?.let(viewModel::rotatePage)
                             }
-                            Tool(vector(Icons.AutoMirrored.Filled.ArrowBack), "Move back", ready && index > 0) {
-                                viewModel.movePage(index, -1)
-                            }
-                            Tool(vector(Icons.AutoMirrored.Filled.ArrowForward), "Move on", ready && index < pages.lastIndex) {
-                                viewModel.movePage(index, 1)
+                            // With one page there is nothing to move or turn to, so those buttons stay away.
+                            if (pages.size > 1) {
+                                Tool(vector(Icons.AutoMirrored.Filled.ArrowBack), "Move earlier", ready && index > 0) {
+                                    viewModel.movePage(index, -1)
+                                }
+                                Tool(vector(Icons.AutoMirrored.Filled.ArrowForward), "Move later", ready && index < pages.lastIndex) {
+                                    viewModel.movePage(index, 1)
+                                }
                             }
                             Tool(vector(Icons.Filled.Delete), "Remove", ready) { viewModel.removePage(index) }
                         }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(12.dp)) {
+                        if (pages.size > 1) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(
                                 onClick = { viewModel.showPage(index - 1) },
                                 enabled = index > 0,

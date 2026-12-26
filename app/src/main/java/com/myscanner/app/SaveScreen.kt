@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,9 +79,9 @@ fun SaveScreen(
     }
     if (leaving) {
         ConfirmDialog(
-            title = "Finish without saving?",
+            title = "Leave without saving?",
             text = "This PDF is not saved to a folder yet. The open pages will be removed.",
-            confirm = "Finish",
+            confirm = "Leave",
             onConfirm = onFinish,
             onDismiss = { leaving = false },
         )
@@ -93,7 +94,7 @@ fun SaveScreen(
         bottomBar = {
             BackAndNext(
                 onBack = viewModel::back,
-                next = "Finish",
+                next = "All done",
                 onNext = { if (saved != null || pages.isEmpty()) onFinish() else leaving = true },
                 nextEnabled = busy == null,
             )
@@ -115,6 +116,12 @@ fun SaveScreen(
                 Column {
                     Text("One PDF", style = MaterialTheme.typography.titleLarge)
                     Text(pageCount(pages.size), style = MaterialTheme.typography.bodyLarge)
+                    TextButton(
+                        onClick = { viewModel.go(Screen.PAGES) },
+                        enabled = busy == null,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("See or change the pages") }
                 }
             }
 
@@ -126,6 +133,27 @@ fun SaveScreen(
                 enabled = busy == null,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            saved?.let { SavedCard(it) }
+
+            Button(
+                onClick = { choosing = true },
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+            ) {
+                PictureIcon(R.drawable.ic_download)
+                Spacer(Modifier.width(10.dp))
+                Text(if (saved == null) "Save on this device" else "Save another copy")
+            }
+            FilledTonalButton(
+                onClick = { viewModel.send(name, small) },
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+            ) {
+                Icon(Icons.Filled.Share, null)
+                Spacer(Modifier.width(10.dp))
+                Text("Send to someone")
+            }
 
             Row(
                 modifier = Modifier
@@ -139,27 +167,6 @@ fun SaveScreen(
                     Text("Easier to upload, a little less sharp", style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(checked = small, onCheckedChange = null, enabled = busy == null)
-            }
-
-            saved?.let { SavedCard(it) }
-
-            Button(
-                onClick = { choosing = true },
-                enabled = ready,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-            ) {
-                PictureIcon(R.drawable.ic_download)
-                Spacer(Modifier.width(10.dp))
-                Text(if (saved == null) "Save PDF" else "Save another copy")
-            }
-            FilledTonalButton(
-                onClick = { viewModel.send(name, small) },
-                enabled = ready,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-            ) {
-                Icon(Icons.Filled.Share, null)
-                Spacer(Modifier.width(10.dp))
-                Text("Send by WhatsApp, email…")
             }
         }
     }

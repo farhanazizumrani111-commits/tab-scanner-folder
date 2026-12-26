@@ -62,6 +62,7 @@ class PageStore(private val context: Context) {
     private val dir = File(context.filesDir, "pages")
     private val prefs = context.getSharedPreferences("draft", Context.MODE_PRIVATE)
     private val cleaning = Any()
+    private val turner = PageTurner()
 
     /** Remembers the pages, so an unfinished scan is still there after the app is closed. */
     fun saveDraft(paths: List<String>) {
@@ -78,9 +79,8 @@ class PageStore(private val context: Context) {
         return pages.map { it.path }
     }
 
-    /** Adds a picture in the given look, or every page of a PDF as it is. */
-    fun importFile(uri: Uri, look: PageLook): List<String> =
-        if (isPdf(uri)) importPdf(uri) else listOf(withLook(importImage(uri), look))
+    /** Adds a picture, or every page of a PDF, as it is. */
+    fun importFile(uri: Uri): List<String> = if (isPdf(uri)) importPdf(uri) else listOf(importImage(uri))
 
     private fun isPdf(uri: Uri): Boolean = open(uri).use { input ->
         val start = ByteArray(5)
@@ -144,11 +144,18 @@ class PageStore(private val context: Context) {
         return ReadingPdf(file, title)
     }
 
-    /** Turns a page a quarter to the right. */
-    fun rotate(path: String): String {
+    /** Adds a photographed page: turned upright and made clear. */
+    fun importScan(uri: Uri): String {
+        val path = importImage(uri)
+        val turns = preview(File(path), 1600)?.let { page -> turner.quarterTurns(page).also { page.recycle() } } ?: 0
+        return withLook(if (turns == 0) path else rotate(path, turns), PageLook.NATURAL)
+    }
+
+    /** Turns a page to the right, in quarters. */
+    fun rotate(path: String, quarters: Int = 1): String {
         val bitmap = decode(originalOf(path).path)
         val turned = Bitmap.createBitmap(
-            bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(90f) }, true
+            bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(90f * quarters) }, true
         )
         bitmap.recycle()
         return withLook(storePage(turned), lookOf(path))

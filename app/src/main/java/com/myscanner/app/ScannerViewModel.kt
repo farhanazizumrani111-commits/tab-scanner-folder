@@ -24,11 +24,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** [depth] says how far a screen is from the front page. */
-enum class Screen(val depth: Int) { HOME(0), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2) }
+enum class Screen(val depth: Int) { HOME(0), ADDED(1), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2) }
 
 enum class Folder(val title: String, val path: String) {
     DOWNLOADS("Downloads", Environment.DIRECTORY_DOWNLOADS),
     DOCUMENTS("Documents", Environment.DIRECTORY_DOCUMENTS),
+}
+
+/** Going to a screen that is already behind us drops everything after it, so Back never goes round in circles. */
+fun trailAfter(trail: List<Screen>, from: Screen, to: Screen): List<Screen> = when {
+    to == from -> trail
+    to == Screen.HOME -> emptyList()
+    to in trail -> trail.take(trail.indexOf(to))
+    else -> trail + from
 }
 
 data class ReadingPdf(val file: File, val title: String)
@@ -102,18 +110,26 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     // Moving between screens
 
+    /** The screens behind the current one, so Back always returns to where the user came from. */
+    private var trail: List<Screen> =
+        state.get<ArrayList<String>>("trail").orEmpty().mapNotNull { name -> Screen.entries.find { it.name == name } }
+
     fun go(screen: Screen) {
+        trail = trailAfter(trail, _screen.value, screen)
+        show(screen)
+    }
+
+    private fun show(screen: Screen) {
+        state["trail"] = ArrayList(trail.map { it.name })
         state["screen"] = screen.name
         _screen.value = screen
     }
 
-    fun back() = go(
-        when (screen.value) {
-            Screen.PAGE, Screen.SAVE -> Screen.PAGES
-            Screen.READ -> if (state.get<Boolean>("readingPastScan") == true) Screen.PAST else Screen.HOME
-            else -> Screen.HOME
-        }
-    )
+    fun back() {
+        val last = trail.lastOrNull() ?: Screen.HOME
+        trail = trail.dropLast(1)
+        show(last)
+    }
 
     fun showPage(index: Int) {
         state["page"] = index.coerceIn(0, maxOf(0, _pages.value.lastIndex))
@@ -122,15 +138,25 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     // Working on pages
 
-    fun addFiles(uris: List<Uri>, look: PageLook = PageLook.ORIGINAL) {
+    /** A page from the camera. With [replaceLast] it takes the place of the page before it. */
+    fun addScan(uris: List<Uri>, replaceLast: Boolean) {
         if (uris.isEmpty()) return
-        runTask("Adding pages", "Could not add the pages") {
+        runTask("Making your page clear", "Could not add the page") {
+            val added = withContext(Dispatchers.IO) { uris.map { store.importScan(it) } }
+            setPages((if (replaceLast) _pages.value.dropLast(1) else _pages.value) + added)
+            go(Screen.ADDED)
+        }
+    }
+
+    fun addFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        runTask(if (uris.size == 1) "Adding your file" else "Adding your ${uris.size} files", "Could not add the pages") {
             var failed = 0
             var problem: String? = null
             // Three at a time is clearly faster and still light on memory. The order stays the same.
             for (group in uris.chunked(3)) {
                 val results = coroutineScope {
-                    group.map { uri -> async(Dispatchers.IO) { runCatching { store.importFile(uri, look) } } }.awaitAll()
+                    group.map { uri -> async(Dispatchers.IO) { runCatching { store.importFile(uri) } } }.awaitAll()
                 }
                 for (result in results) {
                     result.onSuccess {
@@ -164,7 +190,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     }
 
     /** Changes how one page looks, or all of them. */
-    fun setLook(paths: List<String>, look: PageLook) = runTask("Improving the page", "Could not change the page") {
+    fun setLook(paths: List<String>, look: PageLook) = runTask("Changing how it looks", "Could not change the page") {
         for (path in paths) {
             val changed = withContext(Dispatchers.IO) { store.withLook(path, look) }
             if (changed != path) setPages(_pages.value.map { if (it == path) changed else it })
@@ -176,7 +202,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         val path = _pages.value.getOrNull(index) ?: return
         lastRemoved = index to path
         setPages(_pages.value - path)
-        if (_pages.value.isEmpty()) go(Screen.PAGES)
+        if (_pages.value.isEmpty()) back()
         state["page"] = index.coerceAtMost(maxOf(0, _pages.value.lastIndex))
         _events.trySend(ScannerEvent.Message("Page removed", canUndo = true))
     }
@@ -205,14 +231,14 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     }
 
     fun saveToFolder(folder: Folder, name: String, small: Boolean) =
-        runTask("Saving", "Could not save the PDF") {
+        runTask("Saving your PDF", "Could not save the PDF") {
             val pdf = createPdf(name, small)
             val stored = withContext(Dispatchers.IO) { store.copyToFolder(pdf, folder.path) }
             _savedPdf.value = SavedPdf(stored, folder.title, sizeOf(pdf))
         }
 
     fun saveToPlace(place: Uri, name: String, small: Boolean) =
-        runTask("Saving", "Could not save the PDF") {
+        runTask("Saving your PDF", "Could not save the PDF") {
             val pdf = createPdf(name, small)
             val stored = withContext(Dispatchers.IO) {
                 store.copyTo(pdf, place)
@@ -221,7 +247,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
             _savedPdf.value = SavedPdf(stored, "the place you chose", sizeOf(pdf))
         }
 
-    fun send(name: String, small: Boolean) = runTask("Preparing", "Could not create the PDF") {
+    fun send(name: String, small: Boolean) = runTask("Making your PDF", "Could not create the PDF") {
         _events.send(ScannerEvent.Share(store.shareableUri(createPdf(name, small))))
     }
 
@@ -241,7 +267,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     // Past scans
 
-    fun openScan(scan: PastScan) = read(ReadingPdf(scan.file, scan.name), pastScan = true)
+    fun openScan(scan: PastScan) = read(ReadingPdf(scan.file, scan.name))
 
     fun sendScan(scan: PastScan) {
         _events.trySend(ScannerEvent.Share(store.shareableUri(scan.file)))
@@ -257,13 +283,12 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     /** Opens any PDF from the device or from another app in the reader. */
     fun readFile(uri: Uri) = runTask("Opening the PDF", "Could not open the PDF") {
         val pdf = withContext(Dispatchers.IO) { store.copyForReading(uri) }
-        read(pdf, pastScan = false)
+        read(pdf)
     }
 
-    private fun read(pdf: ReadingPdf, pastScan: Boolean) {
+    private fun read(pdf: ReadingPdf) {
         state["readingFile"] = pdf.file.path
         state["readingTitle"] = pdf.title
-        state["readingPastScan"] = pastScan
         _reading.value = pdf
         go(Screen.READ)
     }
@@ -332,11 +357,20 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         withContext(Dispatchers.IO) { updater.commit(session) }
     }
 
+    /** Shows "Please wait" from the tap until the camera is on screen. */
+    fun waitForCamera(waiting: Boolean) {
+        if (waiting) _busy.value = OPENING_CAMERA else if (_busy.value == OPENING_CAMERA) _busy.value = null
+    }
+
     fun showMessage(text: String) {
         _events.trySend(ScannerEvent.Message(text))
     }
 
     private suspend fun say(text: String) = _events.send(ScannerEvent.Message(text))
+
+    private companion object {
+        const val OPENING_CAMERA = "Opening the camera. The first time can take a minute"
+    }
 
     /** Runs one job at a time, so a save never sees a half-finished import. Shows [doing] while it works. */
     private fun runTask(doing: String?, failure: String, block: suspend () -> Unit) {
