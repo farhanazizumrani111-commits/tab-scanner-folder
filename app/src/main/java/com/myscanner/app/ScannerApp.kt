@@ -146,7 +146,7 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
                     viewModel.startNew()
                     name = "Scan ${LocalDate.now()}"
                 })
-                Screen.CAMERA -> CameraScreen(viewModel, snackbar)
+                Screen.CAMERA -> CameraScreen(viewModel, actions, snackbar)
                 Screen.ADDED -> AddedScreen(viewModel, actions, snackbar)
                 Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
                 Screen.PAGE -> PageScreen(viewModel, snackbar)

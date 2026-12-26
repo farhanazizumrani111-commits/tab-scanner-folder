@@ -79,9 +79,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import kotlinx.coroutines.launch
 
-/** Our own camera. It keeps the whole photo, takes it at once, and is ready for the next one straight away. */
+/** Our own camera. It takes the photo at once and keeps all of it. */
 @Composable
-fun CameraScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
+fun CameraScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: SnackbarHostState) {
     val context = LocalContext.current
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var allowed by remember { mutableStateOf(granted()) }
@@ -99,7 +99,7 @@ fun CameraScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (allowed) {
-            Camera(viewModel)
+            Camera(viewModel, actions)
         } else if (asked) {
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(32.dp).widthIn(max = 420.dp),
@@ -131,17 +131,15 @@ fun CameraScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
 }
 
 @Composable
-private fun Camera(viewModel: ScannerViewModel) {
+private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
-    val waiting by viewModel.photosWaiting.collectAsStateWithLifecycle()
     var taking by remember { mutableStateOf(false) }
     var light by rememberSaveable { mutableStateOf(false) }
     val flash = remember { Animatable(0f) }
-    val count = pages.size + waiting + if (taking) 1 else 0
 
     val controller = remember {
         LifecycleCameraController(context).apply {
@@ -215,11 +213,7 @@ private fun Camera(viewModel: ScannerViewModel) {
     }
     val counter: @Composable () -> Unit = {
         Text(
-            when (count) {
-                0 -> "Tap the big button"
-                1 -> "1 photo taken"
-                else -> "$count photos taken"
-            },
+            if (pages.isEmpty()) "Tap the big button" else "Page ${pages.size + 1}",
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
@@ -244,20 +238,6 @@ private fun Camera(viewModel: ScannerViewModel) {
             }
         }
     }
-    val finished: @Composable () -> Unit = {
-        if (count > 0) {
-            Button(
-                onClick = viewModel::finishPhotos,
-                enabled = !taking,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFFFB81F), contentColor = Color(0xFF3A2600),
-                    disabledContainerColor = Color(0xFFFFB81F).copy(alpha = 0.5f),
-                ),
-                modifier = Modifier.heightIn(min = 60.dp),
-            ) { Text("Finished", maxLines = 1) }
-        }
-    }
-
     // The buttons are always beside the picture and never on top of it.
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val tall = maxHeight > 560.dp
@@ -276,7 +256,7 @@ private fun Camera(viewModel: ScannerViewModel) {
                     }
                     counter()
                     shutter()
-                    finished()
+                    ModeSwitch(actions.scan, stacked = true)
                 }
             }
         } else {
@@ -286,19 +266,51 @@ private fun Camera(viewModel: ScannerViewModel) {
                     lamp()
                 }
                 picture(Modifier.weight(1f).fillMaxWidth())
-                Box(Modifier.padding(top = 14.dp)) { counter() }
+                Box(Modifier.padding(top = 12.dp)) { ModeSwitch(actions.scan, stacked = false) }
                 Row(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { lastPhoto() }
                     shutter()
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { finished() }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { counter() }
                 }
             }
         }
     }
 }
 
+/** Manual keeps the whole photo. Automatic opens Google's scanner, which finds the paper and cuts it out. */
 @Composable
-private fun whiteButton() = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+private fun ModeSwitch(onAutomatic: () -> Unit, stacked: Boolean) {
+    val shape = MaterialTheme.shapes.large
+    val manual: @Composable (Modifier) -> Unit = { modifier ->
+        ModeLabel("Manual", "whole photo", modifier.background(Color.White, shape), Color(0xFF0A2F49))
+    }
+    val automatic: @Composable (Modifier) -> Unit = { modifier ->
+        ModeLabel("Automatic", "cuts out paper", modifier.clip(shape).clickable(role = Role.Button, onClick = onAutomatic), Color.White)
+    }
+    val frame = Modifier.border(1.dp, Color.White.copy(alpha = 0.6f), shape).padding(4.dp)
+    if (stacked) {
+        Column(frame) {
+            manual(Modifier.fillMaxWidth())
+            automatic(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(frame.widthIn(max = 380.dp)) {
+            manual(Modifier.weight(1f))
+            automatic(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ModeLabel(title: String, text: String, modifier: Modifier, ink: Color) {
+    Column(modifier.heightIn(min = 52.dp).padding(6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(title, color = ink, style = MaterialTheme.typography.labelLarge)
+        Text(text, color = ink, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+fun whiteButton() = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)

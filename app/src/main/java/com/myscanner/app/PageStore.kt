@@ -144,16 +144,9 @@ class PageStore(private val context: Context) {
         return ReadingPdf(file, title)
     }
 
-    /** Adds a photographed page: turned upright and made clear. */
+    /** Adds a photographed page as it is, only turned upright. Its look stays the original until one is chosen. */
     fun importScan(uri: Uri): String {
         val path = importImage(uri)
-        val turns = preview(File(path), 1600)?.let { page -> turner.quarterTurns(page).also { page.recycle() } } ?: 0
-        return withLook(if (turns == 0) path else rotate(path, turns), PageLook.NATURAL)
-    }
-
-    /** Adds a photo from our own camera. The whole picture is kept, only turned upright. */
-    fun importPhoto(photo: File): String {
-        val path = importImage(Uri.fromFile(photo))
         val turns = preview(File(path), 1600)?.let { page -> turner.quarterTurns(page).also { page.recycle() } } ?: 0
         return if (turns == 0) path else rotate(path, turns)
     }

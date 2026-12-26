@@ -121,7 +121,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Hero(ready, onScan = { begin(actions.scan) }, onPhotos = { begin(viewModel::openCamera) })
+            Hero(ready) { begin { viewModel.openCamera() } }
             Column(
                 modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -145,7 +145,7 @@ fun HomeScreen(
 
 /** Says what the app is, shows it, and offers the main action. */
 @Composable
-private fun Hero(ready: Boolean, onScan: () -> Unit, onPhotos: () -> Unit) {
+private fun Hero(ready: Boolean, onScan: () -> Unit) {
     val shape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
     Box(
         modifier = Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape),
@@ -169,13 +169,8 @@ private fun Hero(ready: Boolean, onScan: () -> Unit, onPhotos: () -> Unit) {
                 PaperScene(Modifier.weight(1f).height(208.dp))
             }
             DepthButton(
-                "Scan paper", R.drawable.ic_document, onScan, Modifier.fillMaxWidth(), enabled = ready,
-                subtitle = "Cuts out the paper for you",
-            )
-            Spacer(Modifier.height(12.dp))
-            DepthButton(
-                "Take photos", R.drawable.ic_camera, onPhotos, Modifier.fillMaxWidth(), enabled = ready,
-                subtitle = "Quick. Keeps the whole picture", colors = WhiteDepth, ink = Color(0xFF0A2F49),
+                "Scan paper", R.drawable.ic_camera, onScan, Modifier.fillMaxWidth(), enabled = ready,
+                subtitle = "Take a photo of each page",
             )
             Text(
                 "Free. No account needed.",

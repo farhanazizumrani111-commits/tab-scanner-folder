@@ -97,9 +97,9 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     DepthButton(
-                        text = if (pages.isEmpty()) "Take a photo" else "Take another page",
+                        text = if (pages.isEmpty()) "Take a photo" else "Add another page",
                         icon = R.drawable.ic_add_page,
-                        onClick = if (viewModel.usesOwnCamera) viewModel::openCamera else actions.scan,
+                        onClick = if (viewModel.usesOwnCamera) ({ viewModel.openCamera() }) else actions.scan,
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                         enabled = busy == null,
                     )
@@ -240,7 +240,7 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
 
 /** Every look as a small picture of this very page, so nobody has to guess what a name means. */
 @Composable
-private fun LookPicker(path: String, enabled: Boolean, onPick: (PageLook) -> Unit) {
+fun LookPicker(path: String, enabled: Boolean, onPick: (PageLook) -> Unit) {
     val current = PageStore.lookOf(path)
     val strip = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, current.ordinal - 1))
     LazyRow(

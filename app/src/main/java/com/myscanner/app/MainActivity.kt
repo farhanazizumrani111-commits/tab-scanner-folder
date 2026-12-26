@@ -122,8 +122,6 @@ class MainActivity : ComponentActivity() {
         viewModel.waitForCamera(true)
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
-            // One page at a time. The app then asks in large letters whether there is another page.
-            .setPageLimit(1)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             // Finds the paper, cuts it out and straightens it. The fuller modes also improve the picture on their own,
             // which makes pale writing fade, so PageCleaner does that part.

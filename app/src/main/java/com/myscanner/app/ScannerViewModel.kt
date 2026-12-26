@@ -16,7 +16,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -37,6 +36,8 @@ fun trailAfter(trail: List<Screen>, from: Screen, to: Screen): List<Screen> = wh
     to == from -> trail
     to == Screen.HOME -> emptyList()
     to in trail -> trail.take(trail.indexOf(to))
+    // The camera is only passed through. Back should not open it again.
+    from == Screen.CAMERA -> trail
     else -> trail + from
 }
 
@@ -133,8 +134,12 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     }
 
     fun showPage(index: Int) {
-        state["page"] = index.coerceIn(0, maxOf(0, _pages.value.lastIndex))
+        selectPage(index)
         go(Screen.PAGE)
+    }
+
+    fun selectPage(index: Int) {
+        state["page"] = index.coerceIn(0, maxOf(0, _pages.value.lastIndex))
     }
 
     // Working on pages
@@ -142,49 +147,38 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     /** A page from the camera. With [replaceLast] it takes the place of the page before it. */
     fun addScan(uris: List<Uri>, replaceLast: Boolean) {
         if (uris.isEmpty()) return
-        runTask("Making your page clear", "Could not add the page") {
+        runTask("Getting your photo ready", "Could not add the page") {
             val added = withContext(Dispatchers.IO) { uris.map { store.importScan(it) } }
-            setPages((if (replaceLast) _pages.value.dropLast(1) else _pages.value) + added)
             state["ownCamera"] = false
-            go(Screen.ADDED)
+            showAdded(added, replaceLast)
         }
     }
 
-    private val photoQueue = Mutex()
-    private val _photosWaiting = MutableStateFlow(0)
-    val photosWaiting = _photosWaiting.asStateFlow()
+    /** True when the last page came from our own camera, so "Add another page" opens that one again. */
+    val usesOwnCamera: Boolean get() = state["ownCamera"] ?: true
 
-    /** True when the last pages came from our own camera, so "Take another page" opens that one again. */
-    val usesOwnCamera: Boolean get() = state["ownCamera"] ?: false
-
-    fun openCamera() {
+    fun openCamera(replaceLast: Boolean = false) {
         state["ownCamera"] = true
+        state["retake"] = replaceLast
         go(Screen.CAMERA)
     }
 
-    /** Works on photos one after another in the background, so the next one can be taken at once. */
-    fun addPhoto(photo: File) {
-        _photosWaiting.value++
-        viewModelScope.launch {
-            photoQueue.withLock {
-                try {
-                    val path = withContext(Dispatchers.IO) { store.importPhoto(photo) }
-                    setPages(_pages.value + path)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    say("One photo could not be added. Please take it again.")
-                } finally {
-                    photo.delete()
-                    _photosWaiting.value--
-                }
-            }
+    /** A photo from our own camera. It is shown at once, whole and unchanged. */
+    fun addPhoto(photo: File) = runTask("Getting your photo ready", "The photo could not be added. Please take it again") {
+        try {
+            val path = withContext(Dispatchers.IO) { store.importScan(Uri.fromFile(photo)) }
+            showAdded(listOf(path), replaceLast = state["retake"] ?: false)
+        } finally {
+            photo.delete()
         }
     }
 
-    fun finishPhotos() = runTask("Preparing your photos", "Could not prepare the photos") {
-        _photosWaiting.first { it == 0 }
-        if (_pages.value.isNotEmpty()) go(Screen.SAVE)
+    private fun showAdded(added: List<String>, replaceLast: Boolean) {
+        val before = if (replaceLast) _pages.value.dropLast(1) else _pages.value
+        setPages(before + added)
+        state["retake"] = false
+        selectPage(_pages.value.lastIndex)
+        go(Screen.ADDED)
     }
 
     fun addFiles(uris: List<Uri>) {
@@ -241,7 +235,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         val path = _pages.value.getOrNull(index) ?: return
         lastRemoved = index to path
         setPages(_pages.value - path)
-        if (_pages.value.isEmpty()) back()
+        if (_pages.value.isEmpty() && screen.value == Screen.PAGE) back()
         state["page"] = index.coerceAtMost(maxOf(0, _pages.value.lastIndex))
         _events.trySend(ScannerEvent.Message("Page removed", canUndo = true))
     }
@@ -378,7 +372,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     fun appHidden() {
         val session = readyUpdate ?: return
         val nothingUnsaved = _pages.value.isEmpty() || _savedPdf.value != null
-        if (_busy.value != null || _photosWaiting.value > 0 || !nothingUnsaved || !updater.canUpdateAlone()) return
+        if (_busy.value != null || !nothingUnsaved || !updater.canUpdateAlone()) return
         readyUpdate = null
         runCatching { updater.commit(session) }
     }
