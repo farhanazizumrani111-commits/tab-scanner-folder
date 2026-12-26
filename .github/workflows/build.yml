@@ -1,15 +1,15 @@
 name: Build APK
 
+# Every branch is built and tested. Only main is published.
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-apk
+  group: build-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,26 +25,44 @@ jobs:
           cache: gradle
 
       # The same key every time lets a new APK install over the old one.
+      # ANDROID_USER_HOME tells the Android plugin exactly where to find it.
       - name: Restore signing key
         id: key
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p ~/.android
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > ~/.android/debug.keystore
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "::warning::DEBUG_KEYSTORE_BASE64 is not set, so this build is tested but not published."
+            exit 0
           fi
+          key_home="$RUNNER_TEMP/android-home"
+          mkdir -p "$key_home"
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$key_home/debug.keystore"
+          keytool -list -keystore "$key_home/debug.keystore" -storepass android -alias androiddebugkey > /dev/null
+          echo "ANDROID_USER_HOME=$key_home" >> "$GITHUB_ENV"
+          echo "found=true" >> "$GITHUB_OUTPUT"
 
       - name: Test and build
         run: |
           bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk tab-scanner.apk
 
-      - name: Publish to Releases
+      - name: Check the APK is signed with the shared key
         if: steps.key.outputs.found == 'true'
+        run: |
+          want=$(keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android \
+            | sed -n 's/.*SHA256: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs tab-scanner.apk \
+            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            echo "::error::The APK is not signed with the shared key."
+            exit 1
+          fi
+          echo "Signed with the shared key: $got"
+
+      - name: Publish to Releases
+        if: steps.key.outputs.found == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
