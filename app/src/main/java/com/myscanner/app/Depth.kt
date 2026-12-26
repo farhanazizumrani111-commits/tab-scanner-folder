@@ -47,6 +47,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -60,7 +62,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// The 3D look. Everything is drawn, so there are no pictures to load, and moving parts only redraw themselves.
+// The 3D look. Everything is drawn, so there are no pictures to load. Still parts are drawn once into a layer and
+// reused, and moving parts only move their layer, so an animation frame draws nothing new.
 
 private val Shade = Color(0xFF001828)
 
@@ -103,7 +106,7 @@ private fun DrawScope.plate(topLeft: Offset, size: Size, turn: Float, thickness:
 fun DepthBackground(modifier: Modifier = Modifier) {
     val dark = isSystemInDarkTheme()
     Spacer(
-        modifier.fillMaxSize().graphicsLayer { }.drawWithCache {
+        modifier.fillMaxSize().drawnOnce().drawWithCache {
             val unit = size.minDimension
             val sky = Brush.verticalGradient(
                 if (dark) listOf(Color(0xFF13202A), Color(0xFF0C1216)) else listOf(Color(0xFFE6F1F9), Color(0xFFF7FAFC))
@@ -135,8 +138,11 @@ fun DepthBackground(modifier: Modifier = Modifier) {
     )
 }
 
+/** Keeps the drawing in a layer, so it is not drawn again while something in front of it moves. */
+private fun Modifier.drawnOnce() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+
 /** The blue scene behind the front page title. */
-fun Modifier.heroBackground(): Modifier = drawWithCache {
+fun Modifier.heroBackground(): Modifier = drawnOnce().drawWithCache {
     val unit = size.minDimension
     val sky = Brush.linearGradient(
         listOf(Color(0xFF2F8FC9), Color(0xFF1B5E8C), Color(0xFF0A3350)), Offset.Zero, Offset(size.width, size.height)
@@ -182,14 +188,18 @@ fun PaperScene(modifier: Modifier = Modifier) {
     }
 
     Box(modifier, contentAlignment = Alignment.Center) {
-        // The shadow on the ground gets softer as the sheets rise.
+        // The shadow on the ground gets smaller as the sheets rise.
         Spacer(
             Modifier.fillMaxSize()
+                .graphicsLayer {
+                    scaleX = 1f - float.value * 0.1f
+                    transformOrigin = TransformOrigin(0.52f, 0.94f)
+                }
                 .drawBehind {
                     val ground = Offset(size.width * 0.52f, size.height * 0.94f)
                     scale(1f, 0.2f, ground) {
                         drawCircle(
-                            Brush.radialGradient(listOf(Shade.copy(alpha = 0.55f - float.value * 0.2f), Color.Transparent), ground, size.width * 0.46f),
+                            Brush.radialGradient(listOf(Shade.copy(alpha = 0.5f), Color.Transparent), ground, size.width * 0.46f),
                             size.width * 0.46f, ground,
                         )
                     }
@@ -236,23 +246,30 @@ fun PaperScene(modifier: Modifier = Modifier) {
                         drawRoundRect(ink, Offset(left, area.height * (0.24f + index * 0.085f)), Size(area.width * width, line), CornerRadius(line))
                     }
                     drawRoundRect(Color(0xFFBBD5E6), Offset(left, area.height * 0.62f), Size(area.width * 0.74f, area.height * 0.27f), CornerRadius(line))
-
-                    // The scanning light.
-                    val y = area.height * (0.1f + beam.value * 0.72f)
-                    val reach = area.height * 0.13f
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0x73FFB300), Color.Transparent), y - reach, y + reach),
-                        Offset(0f, y - reach), Size(area.width, reach * 2),
-                    )
-                    val bar = Size(area.width * 1.16f, area.height * 0.05f)
-                    val start = Offset(-area.width * 0.08f, y - bar.height / 2)
-                    drawRoundRect(Shade.copy(alpha = 0.25f), start + Offset(2f, bar.height * 0.55f), bar, CornerRadius(bar.height))
-                    drawRoundRect(
-                        Brush.verticalGradient(listOf(Color(0xFFFFE9A8), Color(0xFFFFB300), Color(0xFFD07400)), start.y, start.y + bar.height),
-                        start, bar, CornerRadius(bar.height),
-                    )
                 }
-        )
+        ) {
+            // The scanning light. Only its layer moves.
+            Spacer(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { translationY = size.height * 0.68f * beam.value }
+                    .drawBehind {
+                        val width = size.width * 0.925f
+                        val y = size.height * 0.1f
+                        val reach = size.height * 0.12f
+                        drawRect(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0x73FFB300), Color.Transparent), y - reach, y + reach),
+                            Offset(0f, maxOf(0f, y - reach)), Size(width, reach + minOf(reach, y)),
+                        )
+                        val bar = Size(width * 1.16f, size.height * 0.047f)
+                        val start = Offset(-width * 0.08f, y - bar.height / 2)
+                        drawRoundRect(Shade.copy(alpha = 0.25f), start + Offset(2f, bar.height * 0.55f), bar, CornerRadius(bar.height))
+                        drawRoundRect(
+                            Brush.verticalGradient(listOf(Color(0xFFFFE9A8), Color(0xFFFFB300), Color(0xFFD07400)), start.y, start.y + bar.height),
+                            start, bar, CornerRadius(bar.height),
+                        )
+                    }
+            )
+        }
     }
 }
 

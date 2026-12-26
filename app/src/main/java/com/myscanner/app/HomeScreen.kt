@@ -168,9 +168,10 @@ private fun LightStatusIcons() {
 private fun Hero(ready: Boolean, onScan: () -> Unit) {
     val shape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
     Box(
-        modifier = Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape).heroBackground(),
+        modifier = Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape),
         contentAlignment = Alignment.Center,
     ) {
+        Spacer(Modifier.matchParentSize().heroBackground())
         Column(
             Modifier.statusBarsPadding().widthIn(max = 840.dp).fillMaxWidth()
                 .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp)

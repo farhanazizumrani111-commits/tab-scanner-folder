@@ -189,7 +189,12 @@ fun ScreenFrame(
             busy?.let { doing ->
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding()),
+                    // Under the title bar, or at the bottom on the front page, where it covers no title.
+                    modifier = if (showTopBar) {
+                        Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding())
+                    } else {
+                        Modifier.fillMaxWidth().align(Alignment.BottomCenter).navigationBarsPadding()
+                    },
                 ) {
                     Column {
                         Text("$doing…", Modifier.padding(horizontal = 20.dp, vertical = 10.dp))

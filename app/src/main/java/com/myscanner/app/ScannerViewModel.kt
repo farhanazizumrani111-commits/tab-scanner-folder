@@ -91,7 +91,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     private var lastRemoved: Pair<Int, String>? = null
 
     init {
-        runTask("Opening", "Could not open your last scan") {
+        runTask(null, "Could not open your last scan") {
             _pages.value = withContext(Dispatchers.IO) { store.loadDraft() }
             refreshPastScans()
         }
@@ -330,8 +330,8 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     private suspend fun say(text: String) = _events.send(ScannerEvent.Message(text))
 
-    /** Runs one job at a time, so a save never sees a half-finished import. */
-    private fun runTask(doing: String, failure: String, block: suspend () -> Unit) {
+    /** Runs one job at a time, so a save never sees a half-finished import. Shows [doing] while it works. */
+    private fun runTask(doing: String?, failure: String, block: suspend () -> Unit) {
         viewModelScope.launch {
             work.withLock {
                 _busy.value = doing
