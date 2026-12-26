@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -91,6 +92,9 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                         AddButton(R.drawable.ic_document, "PDF", busy == null, actions.addPdf)
                     }
                 }
+            }
+            if (pages.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { PaperScene(Modifier.fillMaxWidth().height(240.dp)) }
             }
             itemsIndexed(pages, key = { _, path -> path }) { index, path ->
                 PageCard(path, index + 1, Modifier.animateItem()) { viewModel.showPage(index) }

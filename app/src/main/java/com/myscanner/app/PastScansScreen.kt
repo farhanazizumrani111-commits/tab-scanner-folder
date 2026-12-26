@@ -63,11 +63,15 @@ fun PastScansScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
     ScreenFrame("Past scans", viewModel, snackbar) { padding ->
         if (scans.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "Nothing here yet. Every PDF you save or send is kept in this list.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    PaperScene(Modifier.size(260.dp, 220.dp))
+                    Text("Nothing here yet", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Every PDF you save or send is kept in this list.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         } else {
             LazyVerticalGrid(

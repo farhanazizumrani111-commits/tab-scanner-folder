@@ -10,17 +10,21 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-enum class Screen { HOME, PAGES, PAGE, SAVE, PAST, READ }
+/** [depth] says how far a screen is from the front page. */
+enum class Screen(val depth: Int) { HOME(0), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2) }
 
 enum class Folder(val title: String, val path: String) {
     DOWNLOADS("Downloads", Environment.DIRECTORY_DOWNLOADS),
@@ -123,17 +127,18 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         runTask("Adding pages", "Could not add the pages") {
             var failed = 0
             var problem: String? = null
-            for (uri in uris) {
-                try {
-                    val added = withContext(Dispatchers.IO) { store.importFile(uri) }
-                    setPages(_pages.value + added)
-                    go(Screen.PAGES)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: UserMessageException) {
-                    problem = e.message
-                } catch (_: Exception) {
-                    failed++
+            // Three at a time is clearly faster and still light on memory. The order stays the same.
+            for (group in uris.chunked(3)) {
+                val results = coroutineScope {
+                    group.map { uri -> async(Dispatchers.IO) { runCatching { store.importFile(uri) } } }.awaitAll()
+                }
+                for (result in results) {
+                    result.onSuccess {
+                        setPages(_pages.value + it)
+                        go(Screen.PAGES)
+                    }.onFailure {
+                        if (it is UserMessageException) problem = it.message else failed++
+                    }
                 }
             }
             when {

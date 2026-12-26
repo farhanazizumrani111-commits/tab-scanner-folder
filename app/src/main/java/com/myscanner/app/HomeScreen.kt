@@ -1,19 +1,31 @@
 package com.myscanner.app
 
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
@@ -27,23 +39,33 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 fun pageCount(count: Int) = if (count == 1) "1 page" else "$count pages"
+
+private class Tile(
+    @param:DrawableRes val icon: Int,
+    val colors: DepthColors,
+    val title: String,
+    val text: String,
+    val enabled: Boolean,
+    val onClick: () -> Unit,
+)
 
 @Composable
 fun HomeScreen(
@@ -57,7 +79,10 @@ fun HomeScreen(
     val newVersion by viewModel.newVersion.collectAsStateWithLifecycle()
     val updatesAlone by viewModel.updatesAlone.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val ready = busy == null
     var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    LightStatusIcons()
 
     // With pages already open, ask whether to add to them or start again.
     fun begin(action: () -> Unit) = if (pages.isEmpty()) action() else waiting = action
@@ -83,124 +108,186 @@ fun HomeScreen(
         )
     }
 
-    ScreenFrame(stringResource(R.string.app_name), viewModel, snackbar, canGoBack = false) { padding ->
-        CenteredColumn(padding) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppLogo()
-                Spacer(Modifier.width(16.dp))
-                Text("What would you like to do?", style = MaterialTheme.typography.headlineSmall)
-            }
+    val tiles = listOf(
+        Tile(R.drawable.ic_image, GreenDepth, "Photos", "Add pictures or screenshots", ready) { begin(actions.addPhotos) },
+        Tile(R.drawable.ic_read, VioletDepth, "Read a PDF", "Open any PDF on this device", ready, actions.readPdf),
+        Tile(R.drawable.ic_document, CoralDepth, "Join PDFs", "Put several into one", ready) { begin(actions.addPdf) },
+        Tile(
+            R.drawable.ic_history, BlueDepth, "Past scans",
+            when (pastScans.size) {
+                0 -> "Find your PDFs again"
+                1 -> "1 PDF saved here"
+                else -> "${pastScans.size} PDFs saved here"
+            },
+            true,
+        ) { viewModel.go(Screen.PAST) },
+    )
 
-            if (newVersion != null) UpdateCard(busy == null, viewModel::installUpdate)
-
-            if (pages.isNotEmpty()) {
-                HomeCard(
-                    icon = R.drawable.ic_document,
-                    title = "Continue your scan",
-                    text = "${pageCount(pages.size)} waiting",
-                    container = MaterialTheme.colorScheme.tertiaryContainer,
-                    content = MaterialTheme.colorScheme.onTertiaryContainer,
-                    onClick = { viewModel.go(Screen.PAGES) },
+    ScreenFrame(stringResource(R.string.app_name), viewModel, snackbar, showTopBar = false) {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Hero(ready) { begin(actions.scan) }
+            Column(
+                modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (newVersion != null) UpdateCard(ready, viewModel::installUpdate)
+                if (pages.isNotEmpty()) ContinueCard(pages.size) { viewModel.go(Screen.PAGES) }
+                TileGrid(tiles)
+                HowItWorks()
+                UpdateFooter(
+                    version = viewModel.currentVersion,
+                    updatesAlone = updatesAlone,
+                    canEverUpdateAlone = viewModel.canEverUpdateAlone,
+                    enabled = ready,
+                    onAllow = actions.allowUpdates,
+                    onCheck = viewModel::checkForUpdate,
                 )
             }
-            HomeCard(
-                icon = R.drawable.ic_camera,
-                title = "Scan paper",
-                text = "Use the camera",
-                container = MaterialTheme.colorScheme.primary,
-                content = MaterialTheme.colorScheme.onPrimary,
-                enabled = busy == null,
-                onClick = { begin(actions.scan) },
-            )
-            HomeCard(
-                icon = R.drawable.ic_image,
-                title = "Add photos or screenshots",
-                text = "Pick pictures from this device",
-                enabled = busy == null,
-                onClick = { begin(actions.addPhotos) },
-            )
-            HomeCard(
-                icon = R.drawable.ic_read,
-                title = "Read a PDF",
-                text = "Open any PDF on this device",
-                enabled = busy == null,
-                onClick = actions.readPdf,
-            )
-            HomeCard(
-                icon = R.drawable.ic_document,
-                title = "Join PDFs",
-                text = "Put several into one, or add pages",
-                enabled = busy == null,
-                onClick = { begin(actions.addPdf) },
-            )
-            HomeCard(
-                icon = R.drawable.ic_history,
-                title = "Past scans",
-                text = when (pastScans.size) {
-                    0 -> "Your finished PDFs appear here"
-                    1 -> "1 PDF to open or send"
-                    else -> "${pastScans.size} PDFs to open or send"
-                },
-                onClick = { viewModel.go(Screen.PAST) },
-            )
+        }
+    }
+}
 
-            UpdateFooter(
-                version = viewModel.currentVersion,
-                updatesAlone = updatesAlone,
-                canEverUpdateAlone = viewModel.canEverUpdateAlone,
-                enabled = busy == null,
-                onAllow = actions.allowUpdates,
-                onCheck = viewModel::checkForUpdate,
+/** White clock and battery signs over the dark blue title. */
+@Composable
+private fun LightStatusIcons() {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    val dark = isSystemInDarkTheme()
+    DisposableEffect(window, dark) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.isAppearanceLightStatusBars = false
+        onDispose { bars.isAppearanceLightStatusBars = !dark }
+    }
+}
+
+/** Says what the app is, shows it, and offers the main action. */
+@Composable
+private fun Hero(ready: Boolean, onScan: () -> Unit) {
+    val shape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
+    Box(
+        modifier = Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape).heroBackground(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.statusBarsPadding().widthIn(max = 840.dp).fillMaxWidth()
+                .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1.08f)) {
+                    Text(stringResource(R.string.app_name), color = Color.White, style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Turn paper, photos and screenshots into one neat PDF.",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                PaperScene(Modifier.weight(1f).height(208.dp))
+            }
+            DepthButton("Scan paper", R.drawable.ic_camera, onScan, Modifier.fillMaxWidth(), enabled = ready)
+            Text(
+                "Free. No account needed.",
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
         }
     }
 }
 
 @Composable
-private fun AppLogo() {
-    val shape = MaterialTheme.shapes.large
-    Box(Modifier.size(68.dp).shadow(8.dp, shape).clip(shape)) {
-        // Launcher icons keep a wide margin, so the picture is enlarged to fill the tile.
-        Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
-        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().scale(1.4f))
+private fun TileGrid(tiles: List<Tile>) {
+    BoxWithConstraints {
+        val perRow = if (maxWidth >= 600.dp) 4 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            tiles.chunked(perRow).forEach { row ->
+                Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    row.forEach { TileCard(it, Modifier.weight(1f).fillMaxHeight()) }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun HomeCard(
-    @DrawableRes icon: Int,
-    title: String,
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    container: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    content: Color = MaterialTheme.colorScheme.onSurface,
-) {
+private fun TileCard(tile: Tile, modifier: Modifier) {
     Card(
-        onClick = onClick,
-        enabled = enabled,
+        onClick = tile.onClick,
+        enabled = tile.enabled,
         colors = CardDefaults.cardColors(
-            containerColor = container,
-            contentColor = content,
-            disabledContainerColor = container.copy(alpha = 0.6f),
-            disabledContentColor = content.copy(alpha = 0.6f),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp, pressedElevation = 1.dp),
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            DepthIcon(tile.icon, tile.colors)
+            Spacer(Modifier.height(12.dp))
+            Text(tile.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                tile.text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HowItWorks() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.heightIn(min = 88.dp).padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(52.dp).background(content.copy(alpha = 0.12f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { PictureIcon(icon, Modifier.size(28.dp)) }
-            Spacer(Modifier.width(16.dp))
+        Column(Modifier.padding(16.dp)) {
+            Text("How it works", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Scan or add pages", "Put them in order", "Save or send the PDF").forEachIndexed { index, step ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${index + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleMedium)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(step, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(count: Int, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.heightIn(min = 76.dp).padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(text, style = MaterialTheme.typography.bodyMedium)
+                Text("Continue your scan", style = MaterialTheme.typography.titleMedium)
+                Text("${pageCount(count)} waiting", style = MaterialTheme.typography.bodyMedium)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }
@@ -214,7 +301,8 @@ private fun UpdateCard(enabled: Boolean, onUpdate: () -> Unit) {
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -238,7 +326,7 @@ private fun UpdateFooter(
     onCheck: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (canEverUpdateAlone && !updatesAlone) {
@@ -246,6 +334,7 @@ private fun UpdateFooter(
                 "Let the app update itself: tap the button, then switch on the permission.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             FilledTonalButton(onClick = onAllow, modifier = Modifier.heightIn(min = 52.dp)) {

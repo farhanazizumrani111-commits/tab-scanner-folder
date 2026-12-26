@@ -73,7 +73,7 @@ private val DarkColors = darkColorScheme(
 /** A little larger than usual, so everyone can read it comfortably. */
 private val LargeType = Typography().run {
     copy(
-        headlineSmall = headlineSmall.copy(fontWeight = FontWeight.Bold),
+        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.Bold),
         titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold),
         titleMedium = titleMedium.copy(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
         bodyLarge = bodyLarge.copy(fontSize = 18.sp, lineHeight = 26.sp),

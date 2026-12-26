@@ -1,8 +1,15 @@
 package com.myscanner.app
 
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
@@ -101,35 +110,48 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
     }
     BackHandler(enabled = screen != Screen.HOME) { viewModel.back() }
 
-    when (screen) {
-        Screen.HOME -> HomeScreen(viewModel, actions, snackbar, onStartNew = {
-            viewModel.startNew()
-            name = "Scan ${LocalDate.now()}"
-        })
-        Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
-        Screen.PAGE -> PageScreen(viewModel, snackbar)
-        Screen.SAVE -> SaveScreen(
-            viewModel = viewModel,
-            actions = actions,
-            snackbar = snackbar,
-            name = name,
-            onName = {
-                name = it
-                viewModel.optionsChanged()
+    Box(Modifier.fillMaxSize()) {
+        DepthBackground()
+        // Forward slides in from the right, back from the left. Short, so it never feels slow.
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                val side = if (targetState.depth >= initialState.depth) 1 else -1
+                (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { side * it / 10 }) togetherWith fadeOut(tween(110))
             },
-            small = small,
-            onSmall = {
-                small = it
-                viewModel.optionsChanged()
-            },
-            onFinish = {
-                viewModel.startNew()
-                name = "Scan ${LocalDate.now()}"
-                viewModel.go(Screen.HOME)
-            },
-        )
-        Screen.PAST -> PastScansScreen(viewModel, snackbar)
-        Screen.READ -> ReaderScreen(viewModel, snackbar)
+            label = "screen",
+        ) { shown ->
+            when (shown) {
+                Screen.HOME -> HomeScreen(viewModel, actions, snackbar, onStartNew = {
+                    viewModel.startNew()
+                    name = "Scan ${LocalDate.now()}"
+                })
+                Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
+                Screen.PAGE -> PageScreen(viewModel, snackbar)
+                Screen.SAVE -> SaveScreen(
+                    viewModel = viewModel,
+                    actions = actions,
+                    snackbar = snackbar,
+                    name = name,
+                    onName = {
+                        name = it
+                        viewModel.optionsChanged()
+                    },
+                    small = small,
+                    onSmall = {
+                        small = it
+                        viewModel.optionsChanged()
+                    },
+                    onFinish = {
+                        viewModel.startNew()
+                        name = "Scan ${LocalDate.now()}"
+                        viewModel.go(Screen.HOME)
+                    },
+                )
+                Screen.PAST -> PastScansScreen(viewModel, snackbar)
+                Screen.READ -> ReaderScreen(viewModel, snackbar)
+            }
+        }
     }
 }
 
@@ -140,20 +162,21 @@ fun ScreenFrame(
     title: String,
     viewModel: ScannerViewModel,
     snackbar: SnackbarHostState,
-    canGoBack: Boolean = true,
+    showTopBar: Boolean = true,
     bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     Scaffold(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
-            TopAppBar(
+            if (showTopBar) TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    if (canGoBack) {
-                        IconButton(onClick = viewModel::back) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                        }
+                    IconButton(onClick = viewModel::back) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                     }
                 },
             )
@@ -238,11 +261,20 @@ fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () ->
     )
 }
 
+/** Pictures already shown stay in memory, up to 48 MB, so going back to a screen is instant. */
+private val previews = object : LruCache<String, ImageBitmap>(48 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
+}
+
 /** Loads a small picture of a page or PDF without blocking the screen. */
 @Composable
 fun rememberPreview(file: File, longestEdge: Int): ImageBitmap? {
-    val image by produceState<ImageBitmap?>(null, file, longestEdge) {
-        value = withContext(Dispatchers.IO) { PageStore.preview(file, longestEdge)?.asImageBitmap() }
+    val key = "${file.path}:${file.lastModified()}:$longestEdge"
+    val image by produceState(previews[key], key) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { PageStore.preview(file, longestEdge)?.asImageBitmap() }
+                ?.also { previews.put(key, it) }
+        }
     }
     return image
 }
