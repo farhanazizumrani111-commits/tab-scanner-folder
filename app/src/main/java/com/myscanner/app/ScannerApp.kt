@@ -52,7 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -275,9 +274,11 @@ private val previews = object : LruCache<String, ImageBitmap>(48 * 1024) {
 @Composable
 fun rememberPreview(file: File, longestEdge: Int): ImageBitmap? {
     val key = "${file.path}:${file.lastModified()}:$longestEdge"
-    val image by produceState(previews[key], key) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) { PageStore.preview(file, longestEdge)?.asImageBitmap() }
+    // Remembered per picture, so another page or look never keeps showing the previous one.
+    var image by remember(key) { mutableStateOf(previews[key]) }
+    LaunchedEffect(key) {
+        if (image == null) {
+            image = withContext(Dispatchers.IO) { PageStore.preview(file, longestEdge)?.asImageBitmap() }
                 ?.also { previews.put(key, it) }
         }
     }

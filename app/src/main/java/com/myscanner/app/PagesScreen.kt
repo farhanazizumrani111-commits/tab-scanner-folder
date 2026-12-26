@@ -3,14 +3,15 @@ package com.myscanner.app
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -223,17 +223,25 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
 @Composable
 private fun LookPicker(current: PageLook, enabled: Boolean, onPick: (PageLook) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(horizontal = 8.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         PageLook.entries.forEach { look ->
-            FilterChip(
-                selected = look == current,
+            val chosen = look == current
+            Surface(
+                selected = chosen,
                 onClick = { onPick(look) },
                 enabled = enabled,
-                label = { Text(look.title, style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.heightIn(min = 48.dp),
-            )
+                shape = MaterialTheme.shapes.medium,
+                color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 2.dp,
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 52.dp),
+            ) {
+                Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    Text(look.title, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }
