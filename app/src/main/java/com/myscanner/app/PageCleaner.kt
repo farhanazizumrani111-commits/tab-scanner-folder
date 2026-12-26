@@ -30,7 +30,7 @@ object PageCleaner {
         // How much of the paper's own shade is kept. A little looks real, none is easiest to read.
         val keepShade = if (look == PageLook.NATURAL) 0.22f else 0f
 
-        // Bands of rows run side by side on the processor's cores.
+        // Bands of rows run side by side, but some cores stay free so the screen keeps moving.
         IntStream.range(0, BANDS).parallel().forEach { band ->
             val rows = height * band / BANDS until height * (band + 1) / BANDS
             cleanRows(pixels, width, rows, look, paper, tone, keepShade)
@@ -75,7 +75,7 @@ object PageCleaner {
         }
     }
 
-    private const val BANDS = 8
+    private val BANDS = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 4)
     private const val TONE_STEPS = 1023
 
     private fun toneCurve(look: PageLook) = FloatArray(TONE_STEPS + 1) {

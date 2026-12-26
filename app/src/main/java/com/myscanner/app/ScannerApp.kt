@@ -273,7 +273,7 @@ private val previews = object : LruCache<String, ImageBitmap>(48 * 1024) {
 /** Loads a small picture of a page or PDF without blocking the screen. */
 @Composable
 fun rememberPreview(file: File, longestEdge: Int): ImageBitmap? {
-    val key = "${file.path}:${file.lastModified()}:$longestEdge"
+    val key = remember(file, longestEdge) { "${file.path}:${file.lastModified()}:$longestEdge" }
     // Remembered per picture, so another page or look never keeps showing the previous one.
     var image by remember(key) { mutableStateOf(previews[key]) }
     LaunchedEffect(key) {

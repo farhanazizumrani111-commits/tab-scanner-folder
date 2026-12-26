@@ -61,6 +61,7 @@ class PdfPages(file: File) : AutoCloseable {
 class PageStore(private val context: Context) {
     private val dir = File(context.filesDir, "pages")
     private val prefs = context.getSharedPreferences("draft", Context.MODE_PRIVATE)
+    private val cleaning = Any()
 
     /** Remembers the pages, so an unfinished scan is still there after the app is closed. */
     fun saveDraft(paths: List<String>) {
@@ -161,8 +162,14 @@ class PageStore(private val context: Context) {
         val original = originalOf(path)
         if (look == PageLook.ORIGINAL) return original.path
         val target = File(dir, "${original.nameWithoutExtension}.${look.name}.jpg")
-        if (target.exists()) return target.path
+        // One page at a time, because a large page needs a lot of memory while it is being improved.
+        synchronized(cleaning) {
+            if (!target.exists()) clean(original, target, look)
+        }
+        return target.path
+    }
 
+    private fun clean(original: File, target: File, look: PageLook) {
         val bitmap = BitmapFactory.decodeFile(original.path, BitmapFactory.Options().apply { inMutable = true })
             ?: throw IOException("A page could not be read")
         val pixels = IntArray(bitmap.width * bitmap.height)
@@ -174,7 +181,6 @@ class PageStore(private val context: Context) {
         temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
         bitmap.recycle()
         if (!temp.renameTo(target)) throw IOException("Could not store the page")
-        return target.path
     }
 
     private fun originalOf(path: String) = File(dir, "${File(path).name.substringBefore('.')}.jpg")
