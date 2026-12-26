@@ -57,7 +57,7 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
     val busy by viewModel.busy.collectAsStateWithLifecycle()
 
     ScreenFrame(
-        title = if (pages.isEmpty()) "Pages" else "Your ${pageCount(pages.size)}",
+        title = if (pages.isEmpty()) "Pages" else pageCount(pages.size),
         viewModel = viewModel,
         snackbar = snackbar,
         bottomBar = {
