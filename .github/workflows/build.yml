@@ -44,8 +44,8 @@ jobs:
 
       - name: Test and build
         run: |
-          bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk tab-scanner.apk
+          bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk tab-scanner.apk
 
       - name: Check the APK is signed with the shared key
         if: steps.key.outputs.found == 'true'
@@ -66,8 +66,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "$GITHUB_RUN_NUMBER" > version.txt
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest tab-scanner.apk \
+          gh release create latest tab-scanner.apk version.txt \
             --target "$GITHUB_SHA" \
-            --title "Tab Scanner build $GITHUB_RUN_NUMBER" \
-            --notes "Open this page on the tablet and tap tab-scanner.apk to install."
+            --title "Kaimie PDF Scanner build $GITHUB_RUN_NUMBER" \
+            --notes "Open this page on an Android phone or tablet and tap tab-scanner.apk to install."

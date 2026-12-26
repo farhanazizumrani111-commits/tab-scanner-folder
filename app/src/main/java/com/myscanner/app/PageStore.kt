@@ -7,111 +7,259 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Keeps page images in the app's private cache and turns them into PDFs. */
+/** A problem that can be shown to the user as it is. */
+class UserMessageException(message: String) : IOException(message)
+
+/** An open PDF for the reader. Android draws one page at a time, so calls wait for each other. */
+class PdfPages(file: File) : AutoCloseable {
+    private val pdf = PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+    private var closed = false
+
+    val count = pdf.pageCount
+    val firstPageShape = if (count == 0) 1f else pdf.openPage(0).use { it.width.toFloat() / it.height }
+
+    @Synchronized
+    fun render(index: Int, width: Int): Bitmap? {
+        if (closed) return null
+        return runCatching {
+            pdf.openPage(index).use { page ->
+                val height = max(1, (width.toDouble() * page.height / page.width).roundToInt())
+                createBitmap(width, height).also {
+                    it.eraseColor(Color.WHITE)
+                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+            }
+        }.getOrNull()
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        pdf.close()
+    }
+}
+
+/** Keeps the pages of the current scan and writes them as a PDF. */
 class PageStore(private val context: Context) {
-    private val pagesDir = File(context.cacheDir, "pages")
-    private val shareDir = File(context.cacheDir, "share")
+    private val dir = File(context.filesDir, "pages")
+    private val prefs = context.getSharedPreferences("draft", Context.MODE_PRIVATE)
 
-    class SavedPdf(val name: String, val bytes: Long)
+    /** Remembers the pages, so an unfinished scan is still there after the app is closed. */
+    fun saveDraft(paths: List<String>) {
+        prefs.edit { putString("pages", paths.joinToString("\n") { File(it).name }) }
+    }
 
-    /** Copies an image in as an upright JPEG, shrunk if it is very large. */
-    fun importImage(uri: Uri): String {
+    fun loadDraft(): List<String> {
+        val pages = prefs.getString("pages", "").orEmpty().lines()
+            .filter { it.isNotEmpty() }
+            .map { File(dir, it) }
+            .filter { it.exists() }
+        dir.listFiles().orEmpty().filter { it !in pages }.forEach { it.delete() }
+        return pages.map { it.path }
+    }
+
+    /** Adds a picture, or every page of a PDF. */
+    fun importFile(uri: Uri): List<String> = if (isPdf(uri)) importPdf(uri) else listOf(importImage(uri))
+
+    private fun isPdf(uri: Uri): Boolean = open(uri).use { input ->
+        val start = ByteArray(5)
+        input.read(start) == 5 && String(start, Charsets.US_ASCII) == "%PDF-"
+    }
+
+    private fun open(uri: Uri) =
+        context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open the file")
+
+    private fun importImage(uri: Uri): String {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val longest = max(info.size.width, info.size.height)
             if (longest > MAX_EDGE) {
                 val scale = MAX_EDGE.toDouble() / longest
-                decoder.setTargetSize(
-                    max(1, (info.size.width * scale).roundToInt()),
-                    max(1, (info.size.height * scale).roundToInt()),
-                )
+                decoder.setTargetSize(scaled(info.size.width, scale), scaled(info.size.height, scale))
             }
         }
-
-        // JPEG has no transparency, so put the image on white first.
-        val flat = Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
+        // JPEG has no transparency, so put the picture on white first.
+        val flat = createBitmap(decoded.width, decoded.height)
         Canvas(flat).apply {
             drawColor(Color.WHITE)
             drawBitmap(decoded, 0f, 0f, null)
         }
         decoded.recycle()
+        return storePage(flat)
+    }
 
-        pagesDir.mkdirs()
-        val file = File(pagesDir, "${UUID.randomUUID()}.jpg")
-        file.outputStream().use { flat.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-        flat.recycle()
+    private fun importPdf(uri: Uri): List<String> {
+        val copy = File.createTempFile("import", ".pdf", context.cacheDir)
+        try {
+            open(uri).use { input -> copy.outputStream().use { input.copyTo(it) } }
+            return openPdf(copy) { pdf ->
+                if (pdf.pageCount > MAX_PDF_PAGES) {
+                    throw UserMessageException("This PDF has ${pdf.pageCount} pages. The most you can add is $MAX_PDF_PAGES.")
+                }
+                (0 until pdf.pageCount).map { storePage(renderPage(pdf, it, MAX_EDGE)) }
+            }
+        } catch (_: SecurityException) {
+            throw UserMessageException("This PDF is locked with a password.")
+        } finally {
+            copy.delete()
+        }
+    }
+
+    /** Copies a PDF in, because files from Drive and other apps cannot always be read directly. */
+    fun copyForReading(uri: Uri): ReadingPdf {
+        if (!isPdf(uri)) throw UserMessageException("This file is not a PDF.")
+        val folder = File(context.cacheDir, "reading")
+        folder.deleteRecursively()
+        folder.mkdirs()
+        val title = ScanLibrary.safeName(runCatching { displayName(uri) }.getOrNull() ?: "PDF")
+        val file = File(folder, "$title.pdf")
+        open(uri).use { input -> file.outputStream().use { input.copyTo(it) } }
+        try {
+            openPdf(file) { }
+        } catch (_: SecurityException) {
+            throw UserMessageException("This PDF is locked with a password.")
+        }
+        return ReadingPdf(file, title)
+    }
+
+    /** Turns a page a quarter to the right. */
+    fun rotate(path: String): String {
+        val bitmap = decode(path)
+        val turned = Bitmap.createBitmap(
+            bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(90f) }, true
+        )
+        bitmap.recycle()
+        return storePage(turned)
+    }
+
+    private fun storePage(bitmap: Bitmap): String {
+        dir.mkdirs()
+        val file = File(dir, "${UUID.randomUUID()}.jpg")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
+        bitmap.recycle()
         return file.path
     }
 
-    fun delete(path: String) {
-        File(path).delete()
+    fun writePdf(paths: List<String>, small: Boolean, out: OutputStream) {
+        PdfWriter.write(paths.map { if (small) smallPage(it) else fullPage(it) }, out)
     }
 
-    fun deleteAllExcept(keep: Collection<String>) {
-        pagesDir.listFiles()?.filter { it.path !in keep }?.forEach { it.delete() }
+    private fun fullPage(path: String): PdfPage {
+        val (width, height) = size(path)
+        return PdfPage(width, height) { File(path).readBytes() }
     }
 
-    fun saveToDownloads(paths: List<String>, name: String): SavedPdf {
+    private fun smallPage(path: String): PdfPage {
+        val (fullWidth, fullHeight) = size(path)
+        val scale = minOf(1.0, SMALL_EDGE.toDouble() / max(fullWidth, fullHeight))
+        val width = scaled(fullWidth, scale)
+        val height = scaled(fullHeight, scale)
+        return PdfPage(width, height) {
+            val bitmap = decode(path).scale(width, height)
+            java.io.ByteArrayOutputStream().also {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, SMALL_QUALITY, it)
+                bitmap.recycle()
+            }.toByteArray()
+        }
+    }
+
+    private fun size(path: String): Pair<Int, Int> {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0) throw IOException("A page could not be read")
+        return bounds.outWidth to bounds.outHeight
+    }
+
+    private fun decode(path: String): Bitmap =
+        BitmapFactory.decodeFile(path) ?: throw IOException("A page could not be read")
+
+    /** Copies a PDF into a shared folder such as Download or Documents. Returns the stored name. */
+    fun copyToFolder(pdf: File, folder: String): String {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName(name))
-            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, pdf.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("Could not create a file in Downloads")
+        val uri = resolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: throw IOException("Could not create the file")
         try {
-            val stream = resolver.openOutputStream(uri) ?: throw IOException("Could not open the new file")
-            stream.buffered().use { PdfWriter.write(toPdfPages(paths), it) }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            copyTo(pdf, uri)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
         }
+        return displayName(uri) ?: pdf.name
+    }
 
-        // Android may have added "(1)" to the name, so read back what was stored.
-        val columns = arrayOf(MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.SIZE)
-        resolver.query(uri, columns, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) return SavedPdf(cursor.getString(0), cursor.getLong(1))
+    fun copyTo(pdf: File, uri: Uri) {
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("Could not write to that place")
+        stream.use { out -> pdf.inputStream().use { it.copyTo(out) } }
+    }
+
+    fun displayName(uri: Uri): String? =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
         }
-        return SavedPdf(fileName(name), 0)
-    }
 
-    fun createShareable(paths: List<String>, name: String): Uri {
-        shareDir.deleteRecursively()
-        shareDir.mkdirs()
-        val file = File(shareDir, fileName(name))
-        file.outputStream().buffered().use { PdfWriter.write(toPdfPages(paths), it) }
-        return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    }
-
-    private fun toPdfPages(paths: List<String>) = paths.map { path ->
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        PdfPage(bounds.outWidth, bounds.outHeight) { File(path).readBytes() }
-    }
+    fun shareableUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
     companion object {
         private const val MAX_EDGE = 2400
-        private const val JPEG_QUALITY = 88
+        private const val QUALITY = 88
+        private const val SMALL_EDGE = 1500
+        private const val SMALL_QUALITY = 55
+        private const val MAX_PDF_PAGES = 100
 
-        fun fileName(name: String): String {
-            val clean = name.trim()
-                .removeSuffix(".pdf")
-                .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
-                .trim(' ', '.')
-                .take(100)
-            return "${clean.ifEmpty { "Scan" }}.pdf"
-        }
+        private fun scaled(length: Int, scale: Double) = max(1, (length * scale).roundToInt())
+
+        private fun <T> openPdf(file: File, block: (PdfRenderer) -> T): T =
+            PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use(block)
+
+        private fun renderPage(pdf: PdfRenderer, index: Int, longestEdge: Int): Bitmap =
+            pdf.openPage(index).use { page ->
+                val scale = longestEdge.toDouble() / max(page.width, page.height)
+                createBitmap(scaled(page.width, scale), scaled(page.height, scale)).also {
+                    it.eraseColor(Color.WHITE)
+                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+            }
+
+        /** A small picture of a page image or of the first page of a PDF. */
+        fun preview(file: File, longestEdge: Int): Bitmap? = runCatching {
+            if (file.extension == "pdf") {
+                openPdf(file) { renderPage(it, 0, longestEdge) }
+            } else {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, options)
+                var sample = 1
+                while (max(options.outWidth, options.outHeight) / (sample * 2) >= longestEdge) sample *= 2
+                options.inJustDecodeBounds = false
+                options.inSampleSize = sample
+                BitmapFactory.decodeFile(file.path, options)
+            }
+        }.getOrNull()
     }
 }

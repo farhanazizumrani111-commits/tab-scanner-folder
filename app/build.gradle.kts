@@ -18,6 +18,17 @@ android {
         versionName = "1.0.$versionCode"
     }
 
+    buildTypes {
+        release {
+            // The published app is the small, fast build. It keeps the same key as earlier versions,
+            // so it installs over them.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
     }

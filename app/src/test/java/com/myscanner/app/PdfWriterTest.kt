@@ -1,7 +1,6 @@
 package com.myscanner.app
 
 import java.io.ByteArrayOutputStream
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,11 +36,5 @@ class PdfWriterTest {
     @Test(expected = IllegalArgumentException::class)
     fun `an empty document is refused`() {
         pdf()
-    }
-
-    @Test
-    fun `file names are made safe`() {
-        assertEquals("Week 3_Task 1.pdf", PageStore.fileName(" Week 3/Task 1.pdf "))
-        assertEquals("Scan.pdf", PageStore.fileName("  "))
     }
 }

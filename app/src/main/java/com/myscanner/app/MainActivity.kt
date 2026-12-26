@@ -1,8 +1,11 @@
 package com.myscanner.app
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +14,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -18,43 +22,91 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 class MainActivity : ComponentActivity() {
     private val viewModel: ScannerViewModel by viewModels()
 
+    /** True while another screen that we opened is in front, such as the camera or a file picker. */
+    private var openedAnotherScreen = false
+
+    /** The choices to use once the user has picked where to save. */
+    private var saveName = ""
+    private var saveSmall = false
+
     private val scanLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
                 val scanned = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-                viewModel.addImages(scanned?.pages.orEmpty().map { it.imageUri })
+                viewModel.addFiles(scanned?.pages.orEmpty().map { it.imageUri })
             }
         }
 
-    private val pickLauncher =
-        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-            viewModel.addImages(uris)
+    private val photoLauncher =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { viewModel.addFiles(it) }
+
+    private val pdfLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.addFiles(it) }
+
+    private val readLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::readFile) }
+
+    private val placeLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { place ->
+            if (place != null) viewModel.saveToPlace(place, saveName, saveSmall)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) addSharedImages(intent)
+        if (savedInstanceState == null) {
+            addSharedFiles(intent)
+        } else {
+            saveName = savedInstanceState.getString("saveName", "")
+            saveSmall = savedInstanceState.getBoolean("saveSmall")
+        }
 
+        val actions = ScannerActions(
+            scan = ::startScan,
+            addPhotos = {
+                launch {
+                    photoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+            },
+            addPdf = { launch { pdfLauncher.launch(arrayOf("application/pdf")) } },
+            choosePlace = { name, small ->
+                saveName = name
+                saveSmall = small
+                launch { placeLauncher.launch("${ScanLibrary.safeName(name)}.pdf") }
+            },
+            share = ::sharePdf,
+            readPdf = { launch { readLauncher.launch(arrayOf("application/pdf")) } },
+            allowUpdates = {
+                launch {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+                }
+            },
+        )
         setContent {
-            ScannerTheme {
-                ScannerScreen(
-                    viewModel = viewModel,
-                    onScan = ::startScan,
-                    onPickImages = {
-                        pickLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onSharePdf = ::sharePdf,
-                )
-            }
+            ScannerTheme { ScannerApp(viewModel, actions) }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        addSharedImages(intent)
+        addSharedFiles(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("saveName", saveName)
+        outState.putBoolean("saveSmall", saveSmall)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        openedAnotherScreen = false
+        viewModel.refreshUpdatePermission()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!openedAnotherScreen && !isChangingConfigurations) viewModel.appHidden()
     }
 
     private fun startScan() {
@@ -65,11 +117,21 @@ class MainActivity : ComponentActivity() {
             .build()
 
         GmsDocumentScanning.getClient(options).getStartScanIntent(this)
-            .addOnSuccessListener { scanLauncher.launch(IntentSenderRequest.Builder(it).build()) }
-            .addOnFailureListener { viewModel.showMessage("Could not open the scanner: ${it.message}") }
+            .addOnSuccessListener { sender ->
+                launch { scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+            }
+            .addOnFailureListener {
+                viewModel.showMessage("The scanner is not ready. Check your internet connection and try again.")
+            }
     }
 
-    private fun addSharedImages(intent: Intent) {
+    private fun addSharedFiles(intent: Intent) {
+        // Opening the app again from the recent apps list repeats the old intent.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.data?.takeIf { it.scheme == "content" }?.let(viewModel::readFile)
+            return
+        }
         val uris = when (intent.action) {
             Intent.ACTION_SEND ->
                 listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
@@ -78,16 +140,26 @@ class MainActivity : ComponentActivity() {
             else -> emptyList()
         }
         // Only accept content shared by other apps, never raw file paths.
-        viewModel.addImages(uris.filter { it.scheme == "content" })
+        viewModel.addFiles(uris.filter { it.scheme == "content" })
     }
 
-    private fun sharePdf(pdf: Uri) {
+    private fun sharePdf(pdf: Uri) = launch {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, pdf)
-            clipData = android.content.ClipData.newRawUri(null, pdf)
+            clipData = ClipData.newRawUri(null, pdf)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(send, null))
+    }
+
+    private fun launch(open: () -> Unit) {
+        openedAnotherScreen = true
+        try {
+            open()
+        } catch (_: ActivityNotFoundException) {
+            openedAnotherScreen = false
+            viewModel.showMessage("No app on this device can do that.")
+        }
     }
 }
