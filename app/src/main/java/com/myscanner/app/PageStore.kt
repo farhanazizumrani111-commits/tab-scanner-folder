@@ -72,12 +72,14 @@ class PageStore(private val context: Context) {
             .filter { it.isNotEmpty() }
             .map { File(dir, it) }
             .filter { it.exists() }
-        dir.listFiles().orEmpty().filter { it !in pages }.forEach { it.delete() }
+        val keep = pages + pages.map { originalOf(it.path) }
+        dir.listFiles().orEmpty().filter { it !in keep }.forEach { it.delete() }
         return pages.map { it.path }
     }
 
-    /** Adds a picture, or every page of a PDF. */
-    fun importFile(uri: Uri): List<String> = if (isPdf(uri)) importPdf(uri) else listOf(importImage(uri))
+    /** Adds a picture in the given look, or every page of a PDF as it is. */
+    fun importFile(uri: Uri, look: PageLook): List<String> =
+        if (isPdf(uri)) importPdf(uri) else listOf(withLook(importImage(uri), look))
 
     private fun isPdf(uri: Uri): Boolean = open(uri).use { input ->
         val start = ByteArray(5)
@@ -143,13 +145,39 @@ class PageStore(private val context: Context) {
 
     /** Turns a page a quarter to the right. */
     fun rotate(path: String): String {
-        val bitmap = decode(path)
+        val bitmap = decode(originalOf(path).path)
         val turned = Bitmap.createBitmap(
             bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(90f) }, true
         )
         bitmap.recycle()
-        return storePage(turned)
+        return withLook(storePage(turned), lookOf(path))
     }
+
+    /**
+     * Gives the same page in another look. The original always stays, so looks can be changed back and forth without
+     * losing quality. "id.jpg" is the original and "id.NATURAL.jpg" is one of its looks.
+     */
+    fun withLook(path: String, look: PageLook): String {
+        val original = originalOf(path)
+        if (look == PageLook.ORIGINAL) return original.path
+        val target = File(dir, "${original.nameWithoutExtension}.${look.name}.jpg")
+        if (target.exists()) return target.path
+
+        val bitmap = BitmapFactory.decodeFile(original.path, BitmapFactory.Options().apply { inMutable = true })
+            ?: throw IOException("A page could not be read")
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        PageCleaner.clean(pixels, bitmap.width, bitmap.height, look)
+        bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        // Written under another name first, so a half-written page is never used.
+        val temp = File(dir, "${UUID.randomUUID()}.part")
+        temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
+        bitmap.recycle()
+        if (!temp.renameTo(target)) throw IOException("Could not store the page")
+        return target.path
+    }
+
+    private fun originalOf(path: String) = File(dir, "${File(path).name.substringBefore('.')}.jpg")
 
     private fun storePage(bitmap: Bitmap): String {
         dir.mkdirs()
@@ -227,8 +255,13 @@ class PageStore(private val context: Context) {
     fun shareableUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
     companion object {
+        fun lookOf(path: String): PageLook {
+            val name = File(path).name.split('.').getOrNull(1)
+            return PageLook.entries.find { it.name == name } ?: PageLook.ORIGINAL
+        }
+
         private const val MAX_EDGE = 2400
-        private const val QUALITY = 88
+        private const val QUALITY = 90
         private const val SMALL_EDGE = 1500
         private const val SMALL_QUALITY = 55
         private const val MAX_PDF_PAGES = 100

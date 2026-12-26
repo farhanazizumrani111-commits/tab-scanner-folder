@@ -3,6 +3,7 @@ package com.myscanner.app
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -80,7 +83,7 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        if (pages.isEmpty()) "No pages yet. Add some here." else "Tap a page to turn, move or remove it.",
+                        if (pages.isEmpty()) "No pages yet. Add some here." else "Tap a page to change its look, turn or move it.",
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Row(
@@ -163,6 +166,14 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        path?.let { LookPicker(PageStore.lookOf(it), ready) { look -> viewModel.setLook(listOf(it), look) } }
+                        if (pages.size > 1) {
+                            TextButton(
+                                onClick = { path?.let { viewModel.setLook(pages, PageStore.lookOf(it)) } },
+                                enabled = ready && pages.any { PageStore.lookOf(it) != PageStore.lookOf(path) },
+                                modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+                            ) { Text("Use this look on all pages") }
+                        }
                         Row(Modifier.fillMaxWidth()) {
                             Tool(painterResource(R.drawable.ic_rotate), "Turn", ready) {
                                 path?.let(viewModel::rotatePage)
@@ -204,6 +215,25 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
                     Image(it, "Page ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }
+        }
+    }
+}
+
+/** The looks side by side. The page above changes at once. */
+@Composable
+private fun LookPicker(current: PageLook, enabled: Boolean, onPick: (PageLook) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    ) {
+        PageLook.entries.forEach { look ->
+            FilterChip(
+                selected = look == current,
+                onClick = { onPick(look) },
+                enabled = enabled,
+                label = { Text(look.title, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
         }
     }
 }

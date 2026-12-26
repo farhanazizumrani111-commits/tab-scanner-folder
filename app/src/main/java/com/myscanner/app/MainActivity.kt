@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
                 val scanned = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-                viewModel.addFiles(scanned?.pages.orEmpty().map { it.imageUri })
+                viewModel.addFiles(scanned?.pages.orEmpty().map { it.imageUri }, PageLook.NATURAL)
             }
         }
 
@@ -113,7 +113,9 @@ class MainActivity : ComponentActivity() {
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            // Finds the paper, cuts it out and straightens it. The fuller modes also improve the picture on their own,
+            // which makes pale writing fade, so PageCleaner does that part.
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
             .build()
 
         GmsDocumentScanning.getClient(options).getStartScanIntent(this)

@@ -122,7 +122,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     // Working on pages
 
-    fun addFiles(uris: List<Uri>) {
+    fun addFiles(uris: List<Uri>, look: PageLook = PageLook.ORIGINAL) {
         if (uris.isEmpty()) return
         runTask("Adding pages", "Could not add the pages") {
             var failed = 0
@@ -130,7 +130,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
             // Three at a time is clearly faster and still light on memory. The order stays the same.
             for (group in uris.chunked(3)) {
                 val results = coroutineScope {
-                    group.map { uri -> async(Dispatchers.IO) { runCatching { store.importFile(uri) } } }.awaitAll()
+                    group.map { uri -> async(Dispatchers.IO) { runCatching { store.importFile(uri, look) } } }.awaitAll()
                 }
                 for (result in results) {
                     result.onSuccess {
@@ -161,6 +161,14 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     fun rotatePage(path: String) = runTask("Turning the page", "Could not turn the page") {
         val turned = withContext(Dispatchers.IO) { store.rotate(path) }
         setPages(_pages.value.map { if (it == path) turned else it })
+    }
+
+    /** Changes how one page looks, or all of them. */
+    fun setLook(paths: List<String>, look: PageLook) = runTask("Improving the page", "Could not change the page") {
+        for (path in paths) {
+            val changed = withContext(Dispatchers.IO) { store.withLook(path, look) }
+            if (changed != path) setPages(_pages.value.map { if (it == path) changed else it })
+        }
     }
 
     /** The image file stays until the app next starts, so this can be undone. */
