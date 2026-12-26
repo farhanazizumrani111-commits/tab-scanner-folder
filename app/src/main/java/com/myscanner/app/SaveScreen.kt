@@ -155,18 +155,23 @@ fun SaveScreen(
                 Text("Send to someone")
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .toggleable(small, enabled = busy == null, role = Role.Switch, onValueChange = onSmall)
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                shape = MaterialTheme.shapes.large,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Smaller file", style = MaterialTheme.typography.titleMedium)
-                    Text("Easier to upload, a little less sharp", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(small, enabled = busy == null, role = Role.Switch, onValueChange = onSmall)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Smaller file", style = MaterialTheme.typography.titleMedium)
+                        Text("Easier to upload, a little less sharp", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(checked = small, onCheckedChange = null, enabled = busy == null)
                 }
-                Switch(checked = small, onCheckedChange = null, enabled = busy == null)
             }
         }
     }

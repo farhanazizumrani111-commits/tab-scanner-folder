@@ -225,7 +225,7 @@ private fun PleaseWait(doing: String?) {
             ) {
                 CircularProgressIndicator(Modifier.size(72.dp), strokeWidth = 7.dp)
                 Text("Please wait", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                Text("$text…", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                Text(if (text.endsWith(".")) text else "$text…", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             }
         }
     }

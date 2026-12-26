@@ -167,6 +167,7 @@ object PageCleaner {
                 val green = FloatArray(columns * rows)
                 val blue = FloatArray(columns * rows)
                 val light = FloatArray(columns * rows)
+                val even = BooleanArray(columns * rows)
                 val counts = IntArray(256)
 
                 for (row in 0 until rows) for (column in 0 until columns) {
@@ -182,9 +183,9 @@ object PageCleaner {
                         counts[gray(pixels[y * width + x])]++
                         total++
                     }
-                    var level = 255
-                    var seen = 0
-                    while (level > 0 && seen + counts[level] < total * 0.3f) seen += counts[level--]
+                    val level = brightnessOf(counts, total * 0.3f)
+                    // Part paper and part picture or ink: the brightest points are much brighter than the rest.
+                    even[row * columns + column] = level >= brightnessOf(counts, total * 0.05f) * 0.85f
 
                     var sumRed = 0L
                     var sumGreen = 0L
@@ -207,7 +208,7 @@ object PageCleaner {
                 }
 
                 // Cells that do not belong to the paper are pictures. Their paper colour comes from around them.
-                val known = findPaper(columns, rows, light, red, green, blue)
+                val known = findPaper(columns, rows, light, even, red, green, blue)
                 fillUnknown(columns, rows, known, red, green, blue)
                 repeat(2) {
                     smooth(columns, rows, red)
@@ -219,18 +220,20 @@ object PageCleaner {
 
             /**
              * Starts at the brightest cells and walks outwards. Paper changes slowly, or gets darker but keeps its colour
-             * where a shadow begins. The edge of a picture is a jump in both, so the walk stops there.
+             * where a shadow begins. The edge of a picture is a jump in both, so the walk stops there. Cells that are not
+             * [even] lie across such an edge and would lead into the picture, so they are never used.
              */
             private fun findPaper(
-                columns: Int, rows: Int, light: FloatArray, red: FloatArray, green: FloatArray, blue: FloatArray,
+                columns: Int, rows: Int, light: FloatArray, even: BooleanArray,
+                red: FloatArray, green: FloatArray, blue: FloatArray,
             ): BooleanArray {
                 val bright = light.sorted()[(light.size * 0.85f).toInt().coerceAtMost(light.size - 1)]
-                val paper = BooleanArray(light.size) { light[it] >= bright * 0.92f }
+                val paper = BooleanArray(light.size) { even[it] && light[it] >= bright * 0.92f }
                 val waiting = ArrayDeque(light.indices.filter { paper[it] })
                 while (waiting.isNotEmpty()) {
                     val from = waiting.removeFirst()
                     for (to in neighbours(from / columns, from % columns, rows, columns)) {
-                        if (paper[to]) continue
+                        if (paper[to] || !even[to]) continue
                         val drop = light[to] / max(1f, light[from])
                         val sameColour = abs(red[to] / green[to] * green[from] / red[from] - 1f) < 0.05f &&
                             abs(blue[to] / green[to] * green[from] / blue[from] - 1f) < 0.05f
@@ -241,6 +244,14 @@ object PageCleaner {
                     }
                 }
                 return paper
+            }
+
+            /** The level that [share] of the counted points reach, starting from the brightest. */
+            private fun brightnessOf(counts: IntArray, share: Float): Int {
+                var level = 255
+                var seen = 0
+                while (level > 0 && seen + counts[level] < share) seen += counts[level--]
+                return level
             }
 
             private fun gray(pixel: Int) =

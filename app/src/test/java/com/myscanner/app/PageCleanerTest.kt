@@ -67,6 +67,20 @@ class PageCleanerTest {
     }
 
     @Test
+    fun `a picture with a slanted edge stays whole`() {
+        // As in a photo that was not taken quite straight. The slant leaves many cells half paper, half picture.
+        val pixels = page(ink = 0.4f)
+        for (y in 300 until 640) for (x in (150 + (y - 300) / 15) until 450) {
+            val shade = 60 + (y - 300) / 12
+            pixels[y * width + x] = (255 shl 24) or (shade * 3 / 4 shl 16) or (shade shl 8) or (shade * 2 / 3)
+        }
+        PageCleaner.clean(pixels, width, height, PageLook.NATURAL)
+        for (y in listOf(330, 470, 620)) for (x in listOf(200, 300, 430)) {
+            assertTrue("at $x,$y green is ${pixels.green(x, y)}", pixels.green(x, y) < 150)
+        }
+    }
+
+    @Test
     fun `original is left alone`() {
         val pixels = page(ink = 0.5f)
         val before = pixels.copyOf()

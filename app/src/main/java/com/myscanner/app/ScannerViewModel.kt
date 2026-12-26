@@ -369,7 +369,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     private suspend fun say(text: String) = _events.send(ScannerEvent.Message(text))
 
     private companion object {
-        const val OPENING_CAMERA = "Opening the camera. The first time can take a minute"
+        const val OPENING_CAMERA = "Opening the camera. The first time can take a minute."
     }
 
     /** Runs one job at a time, so a save never sees a half-finished import. Shows [doing] while it works. */
