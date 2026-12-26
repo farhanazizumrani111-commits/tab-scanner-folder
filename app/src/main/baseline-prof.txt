@@ -1,0 +1,3 @@
+# Android prepares this code when the app is installed, so the first start and the first taps are quicker.
+HSPLcom/myscanner/app/**->**(**)**
+Lcom/myscanner/app/**;

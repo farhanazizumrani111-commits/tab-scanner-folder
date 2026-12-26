@@ -217,7 +217,7 @@ fun ScreenFrame(
 private fun PleaseWait(doing: String?) {
     var shown by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(doing) {
-        if (doing != null && shown == null) delay(150)
+        if (doing != null && shown == null) delay(400)
         shown = doing
     }
     val text = shown ?: return

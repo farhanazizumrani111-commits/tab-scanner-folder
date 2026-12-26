@@ -230,7 +230,7 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).padding(16.dp), contentAlignment = Alignment.Center) {
             if (path != null) {
-                rememberPreview(File(path), 1400)?.let {
+                rememberPreview(File(path), 1200)?.let {
                     Image(it, "Page ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }

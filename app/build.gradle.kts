@@ -54,6 +54,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
+    // Installs the list of code to prepare, also for apps from outside the Play Store.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
     // Our own camera, for whole photos.
     val camera = "1.5.1"
     implementation("androidx.camera:camera-camera2:$camera")

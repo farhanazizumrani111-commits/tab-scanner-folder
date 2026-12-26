@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,9 +114,14 @@ fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                             }
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                                 val part = Modifier.weight(1f).heightIn(min = 48.dp)
-                                if (index == pages.lastIndex) TextButton(again, part, enabled = ready) { Text("Take again") }
-                                TextButton({ viewModel.rotatePage(path) }, part, enabled = ready) { Text("Turn") }
-                                TextButton({ viewModel.removePage(index) }, part, enabled = ready) { Text("Remove") }
+                                if (index == pages.lastIndex) TextButton(again, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Retake") }
+                                if (viewModel.usesOwnCamera) {
+                                    TextButton({ viewModel.changeCut(path) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) {
+                                        SmallLabel(if (PageStore.isCut(path)) "Whole photo" else "Cut out")
+                                    }
+                                }
+                                TextButton({ viewModel.rotatePage(path) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Turn") }
+                                TextButton({ viewModel.removePage(index) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Remove") }
                             }
                         }
                     }
@@ -158,10 +164,13 @@ fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                 Modifier.weight(1f).fillMaxWidth().clickable(onClickLabel = "See it large") { fullScreen = true },
                 contentAlignment = Alignment.Center,
             ) {
-                rememberPreview(File(path), 1400)?.let {
+                rememberPreview(File(path), 1200)?.let {
                     Image(it, "Page ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun SmallLabel(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Environment
 import android.text.format.Formatter
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -151,6 +152,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
             val added = withContext(Dispatchers.IO) { uris.map { store.importScan(it) } }
             state["ownCamera"] = false
             showAdded(added, replaceLast)
+            added.forEach(::turnUprightLater)
         }
     }
 
@@ -163,14 +165,49 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         go(Screen.CAMERA)
     }
 
-    /** A photo from our own camera. It is shown at once, whole and unchanged. */
-    fun addPhoto(photo: File) = runTask("Getting your photo ready", "The photo could not be added. Please take it again") {
-        try {
-            val path = withContext(Dispatchers.IO) { store.importScan(Uri.fromFile(photo)) }
-            showAdded(listOf(path), replaceLast = state["retake"] ?: false)
-        } finally {
-            photo.delete()
+    /** Automatic finds the paper and takes the photo by itself. Manual keeps the whole photo. The choice is remembered. */
+    private val choices = app.getSharedPreferences("camera", Application.MODE_PRIVATE)
+    private val _automatic = MutableStateFlow(choices.getBoolean("automatic", false))
+    val automatic = _automatic.asStateFlow()
+
+    /** Where Automatic saw the page it took last, so it does not take that page twice. */
+    var lastTaken: Corners? = null
+        private set
+
+    fun setAutomatic(on: Boolean) {
+        _automatic.value = on
+        choices.edit { putBoolean("automatic", on) }
+    }
+
+    /** A photo from our own camera. It is shown at once with nothing changed. Looks are only offered. */
+    fun addPhoto(photo: File, cutOut: Boolean, seen: Corners?) =
+        runTask("Getting your photo ready", "The photo could not be added. Please take it again") {
+            try {
+                val path = withContext(Dispatchers.IO) { store.importPhoto(photo, cutOut, seen) }
+                lastTaken = seen
+                showAdded(listOf(path), replaceLast = state["retake"] ?: false)
+                turnUprightLater(path)
+            } finally {
+                photo.delete()
+            }
         }
+
+    /** Reading the text takes a moment, so the photo is shown first and turns by itself if it lies sideways. */
+    private fun turnUprightLater(path: String) {
+        viewModelScope.launch {
+            val turned = withContext(Dispatchers.IO) {
+                runCatching { store.turnsNeeded(path).takeIf { it > 0 }?.let { store.rotate(path, it) } }.getOrNull()
+            } ?: return@launch
+            // Only when the page was not changed or removed meanwhile.
+            if (path in _pages.value) setPages(_pages.value.map { if (it == path) turned else it })
+        }
+    }
+
+    /** Changes a page between the whole photo and the paper cut out of it. */
+    fun changeCut(path: String) = runTask("Looking for the paper", "Could not cut out the paper") {
+        val other = withContext(Dispatchers.IO) { store.otherCut(path) }
+            ?: throw UserMessageException("No paper was found in this photo. It helps to put the paper on a darker table.")
+        setPages(_pages.value.map { if (it == path) other else it })
     }
 
     private fun showAdded(added: List<String>, replaceLast: Boolean) {

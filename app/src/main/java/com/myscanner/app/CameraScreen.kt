@@ -3,6 +3,7 @@ package com.myscanner.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Size
 import android.view.HapticFeedbackConstants
@@ -10,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -51,9 +55,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +68,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -77,6 +87,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Our own camera. It takes the photo at once and keeps all of it. */
@@ -137,18 +151,30 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
     var taking by remember { mutableStateOf(false) }
+    // One photo each time the camera opens. The next screen asks whether there is another page.
+    var taken by remember { mutableStateOf(false) }
     var light by rememberSaveable { mutableStateOf(false) }
     val flash = remember { Animatable(0f) }
+    val automatic by viewModel.automatic.collectAsStateWithLifecycle()
+    var seen by remember { mutableStateOf<Seen?>(null) }
+    var hold by remember { mutableFloatStateOf(0f) }
+    var nothingFound by remember { mutableStateOf(false) }
 
     val controller = remember {
         LifecycleCameraController(context).apply {
-            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+            val shape = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            previewResolutionSelector = ResolutionSelector.Builder().setAspectRatioStrategy(shape).build()
+            imageAnalysisResolutionSelector = ResolutionSelector.Builder().setAspectRatioStrategy(shape)
+                .setResolutionStrategy(
+                    ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                ).build()
             imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             // Sharp enough for small print, and much quicker than the largest size a camera offers.
-            imageCaptureResolutionSelector = ResolutionSelector.Builder()
+            imageCaptureResolutionSelector = ResolutionSelector.Builder().setAspectRatioStrategy(shape)
                 .setResolutionStrategy(
-                    ResolutionStrategy(Size(3264, 2448), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                    ResolutionStrategy(Size(2592, 1944), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                 ).build()
         }
     }
@@ -157,9 +183,12 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
         onDispose { controller.unbind() }
     }
     LaunchedEffect(light) { controller.enableTorch(light) }
+    // If the photo could not be added, this screen stays, and another one can be taken.
+    LaunchedEffect(busy) { if (busy == null && taken) { delay(600); taken = false } }
 
     fun take() {
-        if (taking) return
+        if (taking || taken || busy != null) return
+        val corners = seen?.corners.takeIf { automatic }
         taking = true
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         scope.launch {
@@ -173,7 +202,8 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                     taking = false
-                    viewModel.addPhoto(file)
+                    taken = true
+                    viewModel.addPhoto(file, cutOut = automatic, seen = corners)
                 }
 
                 override fun onError(problem: ImageCaptureException) {
@@ -183,6 +213,38 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                 }
             },
         )
+    }
+
+    // Automatic looks at a few small pictures a second and takes the photo once the paper is still.
+    val takeNow by rememberUpdatedState(::take)
+    DisposableEffect(automatic) {
+        seen = null
+        hold = 0f
+        nothingFound = false
+        if (!automatic) {
+            controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+            return@DisposableEffect onDispose { }
+        }
+        val opened = SystemClock.elapsedRealtime()
+        val watch = SteadyWatch(opened, viewModel.lastTaken)
+        val worker = Executors.newSingleThreadExecutor()
+        var lastFound = opened
+        controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
+        controller.setImageAnalysisAnalyzer(worker) { frame ->
+            val found = frame.use { lookForPaper(it, seen?.corners) }
+            view.post {
+                val now = SystemClock.elapsedRealtime()
+                seen = found
+                hold = watch.update(found.corners, now)
+                if (found.corners != null) lastFound = now
+                nothingFound = now - lastFound > 5_000
+                if (hold >= 1f) takeNow()
+            }
+        }
+        onDispose {
+            controller.clearImageAnalysisAnalyzer()
+            worker.shutdown()
+        }
     }
 
     val picture: @Composable (Modifier) -> Unit = { modifier ->
@@ -197,7 +259,19 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.White.copy(alpha = flash.value)) })
+            Box(
+                Modifier.fillMaxSize().drawBehind {
+                    seen?.let { drawPaper(it, hold) }
+                    drawRect(Color.White.copy(alpha = flash.value))
+                }
+            )
+            if (automatic && nothingFound && seen?.corners == null) {
+                Button(
+                    onClick = actions.scan,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.65f), contentColor = Color.White),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).heightIn(min = 48.dp),
+                ) { Text("Try Google's scanner") }
+            }
         }
     }
     val back: @Composable () -> Unit = {
@@ -213,7 +287,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
     }
     val counter: @Composable () -> Unit = {
         Text(
-            if (pages.isEmpty()) "Tap the big button" else "Page ${pages.size + 1}",
+            "Page ${pages.size + 1}",
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
@@ -256,7 +330,8 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                     }
                     counter()
                     shutter()
-                    ModeSwitch(actions.scan, stacked = true)
+                    Hint(automatic, seen?.corners != null, nothingFound)
+                    ModeSwitch(automatic, viewModel::setAutomatic, stacked = true)
                 }
             }
         } else {
@@ -266,7 +341,8 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                     lamp()
                 }
                 picture(Modifier.weight(1f).fillMaxWidth())
-                Box(Modifier.padding(top = 12.dp)) { ModeSwitch(actions.scan, stacked = false) }
+                Hint(automatic, seen?.corners != null, nothingFound)
+                ModeSwitch(automatic, viewModel::setAutomatic, stacked = false)
                 Row(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -280,26 +356,104 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
     }
 }
 
-/** Manual keeps the whole photo. Automatic opens Google's scanner, which finds the paper and cuts it out. */
-@Composable
-private fun ModeSwitch(onAutomatic: () -> Unit, stacked: Boolean) {
-    val shape = MaterialTheme.shapes.large
-    val manual: @Composable (Modifier) -> Unit = { modifier ->
-        ModeLabel("Manual", "whole photo", modifier.background(Color.White, shape), Color(0xFF0A2F49))
+/** One look through the camera: the paper, if there is any, and the shape of the picture. */
+private class Seen(val corners: Corners?, val shape: Float)
+
+/** Finds the paper in a camera frame, turned the way the screen shows it. */
+private fun lookForPaper(frame: ImageProxy, last: Corners?): Seen {
+    val plane = frame.planes[0]
+    val bytes = plane.buffer
+    val step = max(1, max(frame.width, frame.height) / 320)
+    val w = frame.width / step
+    val h = frame.height / step
+    val turn = frame.imageInfo.rotationDegrees
+    val sideways = turn % 180 != 0
+    val outW = if (sideways) h else w
+    val outH = if (sideways) w else h
+    val light = IntArray(w * h)
+    val colour = IntArray(w * h)
+    val u = frame.planes[1]
+    val v = frame.planes[2]
+    for (y in 0 until h) for (x in 0 until w) {
+        val value = bytes.get(y * step * plane.rowStride + x * step * plane.pixelStride).toInt() and 255
+        val at = when (turn) {
+            90 -> x * outW + (h - 1 - y)
+            180 -> (h - 1 - y) * outW + (w - 1 - x)
+            270 -> (w - 1 - x) * outW + y
+            else -> y * outW + x
+        }
+        light[at] = value
+        // The colour planes are half as wide and high. 128 means no colour.
+        val half = (y * step / 2) * u.rowStride + (x * step / 2) * u.pixelStride
+        val other = (y * step / 2) * v.rowStride + (x * step / 2) * v.pixelStride
+        colour[at] = abs((u.buffer.get(half).toInt() and 255) - 128) + abs((v.buffer.get(other).toInt() and 255) - 128)
     }
-    val automatic: @Composable (Modifier) -> Unit = { modifier ->
-        ModeLabel("Automatic", "cuts out paper", modifier.clip(shape).clickable(role = Role.Button, onClick = onAutomatic), Color.White)
+    return Seen(PaperFinder.find(light, outW, outH, colour, last, PaperFinder.QUICK), outW.toFloat() / outH)
+}
+
+/** Draws the outline on the paper. It fills up while the paper is held still. */
+private fun DrawScope.drawPaper(seen: Seen, hold: Float) {
+    val corners = seen.corners ?: return
+    val shown = if (size.width / size.height > seen.shape) {
+        androidx.compose.ui.geometry.Size(size.height * seen.shape, size.height)
+    } else {
+        androidx.compose.ui.geometry.Size(size.width, size.width / seen.shape)
+    }
+    val left = (size.width - shown.width) / 2
+    val top = (size.height - shown.height) / 2
+    val outline = Path().apply {
+        corners.points.forEachIndexed { i, spot ->
+            val x = left + spot.x * shown.width
+            val y = top + spot.y * shown.height
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+    drawPath(outline, Color(0xFFFFB81F).copy(alpha = 0.15f + 0.3f * hold))
+    drawPath(outline, Color(0xFFFFB81F), style = Stroke(4.dp.toPx(), join = StrokeJoin.Round))
+}
+
+/** One short line, so the picture never jumps when the words change. */
+@Composable
+private fun Hint(automatic: Boolean, found: Boolean, nothingFound: Boolean) {
+    Text(
+        when {
+            !automatic -> "Tap the big button"
+            found -> "Hold still"
+            nothingFound -> "No paper found. Tap the button"
+            else -> "Point at your paper"
+        },
+        color = Color.White,
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(10.dp),
+    )
+}
+
+/** Manual keeps the whole photo. Automatic finds the paper, takes the photo by itself and cuts the paper out. */
+@Composable
+private fun ModeSwitch(automatic: Boolean, onChange: (Boolean) -> Unit, stacked: Boolean) {
+    val shape = MaterialTheme.shapes.large
+    val part: @Composable (Boolean, Modifier) -> Unit = { auto, modifier ->
+        val chosen = auto == automatic
+        ModeLabel(
+            title = if (auto) "Automatic" else "Manual",
+            text = if (auto) "takes it for you" else "whole photo",
+            modifier = modifier.clip(shape).background(if (chosen) Color.White else Color.Transparent)
+                .selectable(chosen, role = Role.RadioButton) { onChange(auto) },
+            ink = if (chosen) Color(0xFF0A2F49) else Color.White,
+        )
     }
     val frame = Modifier.border(1.dp, Color.White.copy(alpha = 0.6f), shape).padding(4.dp)
     if (stacked) {
         Column(frame) {
-            manual(Modifier.fillMaxWidth())
-            automatic(Modifier.fillMaxWidth())
+            part(false, Modifier.fillMaxWidth())
+            part(true, Modifier.fillMaxWidth())
         }
     } else {
         Row(frame.widthIn(max = 380.dp)) {
-            manual(Modifier.weight(1f))
-            automatic(Modifier.weight(1f))
+            part(false, Modifier.weight(1f))
+            part(true, Modifier.weight(1f))
         }
     }
 }
