@@ -7,11 +7,18 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-enum class PageLook(val title: String) {
+/** The first group is for paper, the second for photos. */
+enum class PageLook(val title: String, val forPhotos: Boolean = false) {
     ORIGINAL("Original"),
     NATURAL("Natural"),
     DARK_TEXT("Dark text"),
     BLACK_WHITE("Black & white"),
+    VIVID("Vivid", forPhotos = true),
+    WARM("Warm", forPhotos = true),
+    COOL("Cool", forPhotos = true),
+    SOFT("Soft", forPhotos = true),
+    GREY("Grey", forPhotos = true),
+    OLD_PHOTO("Old photo", forPhotos = true),
 }
 
 /**
@@ -25,6 +32,10 @@ object PageCleaner {
     /** Changes [pixels] (ARGB, row by row) in place. */
     fun clean(pixels: IntArray, width: Int, height: Int, look: PageLook) {
         if (look == PageLook.ORIGINAL) return
+        if (look.forPhotos) {
+            PhotoFilters.apply(pixels, width, height, look)
+            return
+        }
         val paper = Paper.measure(pixels, width, height)
         val tone = toneCurve(look)
         // How much of the paper's own shade is kept. A little looks real, none is easiest to read.
@@ -84,7 +95,7 @@ object PageCleaner {
             PageLook.NATURAL -> min(1f, light / 0.97f).pow(2.1f)
             PageLook.DARK_TEXT -> min(1f, light / 0.955f).pow(3f)
             PageLook.BLACK_WHITE -> smoothStep(0.74f, 0.95f, light)
-            PageLook.ORIGINAL -> light
+            else -> light
         }
     }
 

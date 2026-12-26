@@ -280,6 +280,17 @@ class PageStore(private val context: Context) {
             return PageLook.entries.find { it.name == name } ?: PageLook.ORIGINAL
         }
 
+        /** A small picture of the page in another look, made from the original. */
+        fun lookPreview(path: String, look: PageLook, longestEdge: Int): Bitmap? {
+            val page = File(path)
+            val small = preview(File(page.parentFile, "${page.name.substringBefore('.')}.jpg"), longestEdge) ?: return null
+            if (look == PageLook.ORIGINAL) return small
+            val pixels = IntArray(small.width * small.height)
+            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+            PageCleaner.clean(pixels, small.width, small.height, look)
+            return Bitmap.createBitmap(pixels, small.width, small.height, Bitmap.Config.ARGB_8888)
+        }
+
         private const val MAX_EDGE = 2400
         private const val QUALITY = 90
         private const val SMALL_EDGE = 1500

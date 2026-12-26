@@ -3,27 +3,33 @@ package com.myscanner.app
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -44,12 +50,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -172,7 +182,7 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        path?.let { LookPicker(PageStore.lookOf(it), ready) { look -> viewModel.setLook(listOf(it), look) } }
+                        path?.let { LookPicker(it, ready) { look -> viewModel.setLook(listOf(it), look) } }
                         if (pages.size > 1) {
                             TextButton(
                                 onClick = { path?.let { viewModel.setLook(pages, PageStore.lookOf(it)) } },
@@ -228,28 +238,48 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
     }
 }
 
-/** The looks side by side. The page above changes at once. */
+/** Every look as a small picture of this very page, so nobody has to guess what a name means. */
 @Composable
-private fun LookPicker(current: PageLook, enabled: Boolean, onPick: (PageLook) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(horizontal = 8.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun LookPicker(path: String, enabled: Boolean, onPick: (PageLook) -> Unit) {
+    val current = PageStore.lookOf(path)
+    val strip = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, current.ordinal - 1))
+    LazyRow(
+        state = strip,
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PageLook.entries.forEach { look ->
+        items(PageLook.entries, key = { it.name }) { look ->
             val chosen = look == current
-            Surface(
-                selected = chosen,
-                onClick = { onPick(look) },
-                enabled = enabled,
-                shape = MaterialTheme.shapes.medium,
-                color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 2.dp,
-                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 52.dp),
+            val frame = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            Column(
+                modifier = Modifier.width(80.dp).clip(MaterialTheme.shapes.medium)
+                    .selectable(selected = chosen, enabled = enabled, role = Role.RadioButton) { onPick(look) }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                    Text(look.title, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                Box(
+                    Modifier.size(72.dp, 84.dp).shadow(if (chosen) 6.dp else 2.dp, MaterialTheme.shapes.small)
+                        .background(Color.White)
+                        .border(if (chosen) 4.dp else 1.dp, frame, MaterialTheme.shapes.small)
+                ) {
+                    rememberLookPreview(path, look)?.let {
+                        Image(
+                            it, null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().padding(if (chosen) 4.dp else 1.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                    }
                 }
+                Text(
+                    look.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (chosen) FontWeight.Bold else null,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.myscanner.app
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
@@ -312,11 +313,23 @@ private val previews = object : LruCache<String, ImageBitmap>(48 * 1024) {
 @Composable
 fun rememberPreview(file: File, longestEdge: Int): ImageBitmap? {
     val key = remember(file, longestEdge) { "${file.path}:${file.lastModified()}:$longestEdge" }
+    return rememberPicture(key) { PageStore.preview(file, longestEdge) }
+}
+
+/** The page as it would be in another look. */
+@Composable
+fun rememberLookPreview(path: String, look: PageLook): ImageBitmap? {
+    val page = path.substringAfterLast('/').substringBefore('.')
+    return rememberPicture("$page:${look.name}") { PageStore.lookPreview(path, look, 220) }
+}
+
+@Composable
+private fun rememberPicture(key: String, load: () -> Bitmap?): ImageBitmap? {
     // Remembered per picture, so another page or look never keeps showing the previous one.
     var image by remember(key) { mutableStateOf(previews[key]) }
     LaunchedEffect(key) {
         if (image == null) {
-            image = withContext(Dispatchers.IO) { PageStore.preview(file, longestEdge)?.asImageBitmap() }
+            image = withContext(Dispatchers.IO) { load()?.asImageBitmap() }
                 ?.also { previews.put(key, it) }
         }
     }
