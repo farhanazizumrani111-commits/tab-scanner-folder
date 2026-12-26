@@ -247,20 +247,19 @@ private fun LookPicker(path: String, enabled: Boolean, onPick: (PageLook) -> Uni
         state = strip,
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(PageLook.entries, key = { it.name }) { look ->
             val chosen = look == current
             val frame = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
             Column(
-                modifier = Modifier.width(80.dp).clip(MaterialTheme.shapes.medium)
+                modifier = Modifier.width(98.dp).clip(MaterialTheme.shapes.medium)
                     .selectable(selected = chosen, enabled = enabled, role = Role.RadioButton) { onPick(look) }
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(
-                    Modifier.size(72.dp, 84.dp).shadow(if (chosen) 6.dp else 2.dp, MaterialTheme.shapes.small)
+                    Modifier.size(76.dp, 88.dp).shadow(if (chosen) 6.dp else 2.dp, MaterialTheme.shapes.small)
                         .background(Color.White)
                         .border(if (chosen) 4.dp else 1.dp, frame, MaterialTheme.shapes.small)
                 ) {
