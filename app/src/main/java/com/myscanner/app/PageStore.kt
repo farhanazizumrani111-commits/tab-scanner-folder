@@ -151,6 +151,13 @@ class PageStore(private val context: Context) {
         return withLook(if (turns == 0) path else rotate(path, turns), PageLook.NATURAL)
     }
 
+    /** Adds a photo from our own camera. The whole picture is kept, only turned upright. */
+    fun importPhoto(photo: File): String {
+        val path = importImage(Uri.fromFile(photo))
+        val turns = preview(File(path), 1600)?.let { page -> turner.quarterTurns(page).also { page.recycle() } } ?: 0
+        return if (turns == 0) path else rotate(path, turns)
+    }
+
     /** Turns a page to the right, in quarters. */
     fun rotate(path: String, quarters: Int = 1): String {
         val bitmap = decode(originalOf(path).path)

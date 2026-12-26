@@ -1,9 +1,7 @@
 package com.myscanner.app
 
-import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,7 +37,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,11 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 fun pageCount(count: Int) = if (count == 1) "1 page" else "$count pages"
@@ -82,8 +77,6 @@ fun HomeScreen(
     val ready = busy == null
     var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    LightStatusIcons()
-
     // With pages already open, ask whether to add to them or start again.
     fun begin(action: () -> Unit) = if (pages.isEmpty()) action() else waiting = action
 
@@ -109,7 +102,7 @@ fun HomeScreen(
     }
 
     val tiles = listOf(
-        Tile(R.drawable.ic_image, GreenDepth, "Photos", "Add pictures or screenshots", ready) { begin(actions.addPhotos) },
+        Tile(R.drawable.ic_image, GreenDepth, "My pictures", "Add photos or screenshots you have", ready) { begin(actions.addPhotos) },
         Tile(R.drawable.ic_read, VioletDepth, "Read a PDF", "Open any PDF on this device", ready, actions.readPdf),
         Tile(R.drawable.ic_document, CoralDepth, "Join PDFs", "Put several into one", ready) { begin(actions.addPdf) },
         Tile(
@@ -128,7 +121,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Hero(ready) { begin(actions.scan) }
+            Hero(ready, onScan = { begin(actions.scan) }, onPhotos = { begin(viewModel::openCamera) })
             Column(
                 modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -150,22 +143,9 @@ fun HomeScreen(
     }
 }
 
-/** White clock and battery signs over the dark blue title. */
-@Composable
-private fun LightStatusIcons() {
-    val window = LocalActivity.current?.window ?: return
-    val view = LocalView.current
-    val dark = isSystemInDarkTheme()
-    DisposableEffect(window, dark) {
-        val bars = WindowCompat.getInsetsController(window, view)
-        bars.isAppearanceLightStatusBars = false
-        onDispose { bars.isAppearanceLightStatusBars = !dark }
-    }
-}
-
 /** Says what the app is, shows it, and offers the main action. */
 @Composable
-private fun Hero(ready: Boolean, onScan: () -> Unit) {
+private fun Hero(ready: Boolean, onScan: () -> Unit, onPhotos: () -> Unit) {
     val shape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
     Box(
         modifier = Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape),
@@ -188,7 +168,15 @@ private fun Hero(ready: Boolean, onScan: () -> Unit) {
                 }
                 PaperScene(Modifier.weight(1f).height(208.dp))
             }
-            DepthButton("Scan paper", R.drawable.ic_camera, onScan, Modifier.fillMaxWidth(), enabled = ready)
+            DepthButton(
+                "Scan paper", R.drawable.ic_document, onScan, Modifier.fillMaxWidth(), enabled = ready,
+                subtitle = "Cuts out the paper for you",
+            )
+            Spacer(Modifier.height(12.dp))
+            DepthButton(
+                "Take photos", R.drawable.ic_camera, onPhotos, Modifier.fillMaxWidth(), enabled = ready,
+                subtitle = "Quick. Keeps the whole picture", colors = WhiteDepth, ink = Color(0xFF0A2F49),
+            )
             Text(
                 "Free. No account needed.",
                 color = Color.White.copy(alpha = 0.9f),

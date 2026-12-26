@@ -3,6 +3,7 @@ package com.myscanner.app
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -11,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -70,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import java.time.LocalDate
@@ -116,6 +120,13 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
             }
         }
     }
+    // White clock and battery signs where the top of the screen is dark.
+    val window = LocalActivity.current?.window
+    val view = LocalView.current
+    val darkTop = isSystemInDarkTheme() || screen == Screen.HOME || screen == Screen.CAMERA
+    LaunchedEffect(window, darkTop) {
+        window?.let { WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = !darkTop }
+    }
     BackHandler(enabled = screen != Screen.HOME) { viewModel.back() }
 
     Box(Modifier.fillMaxSize()) {
@@ -134,6 +145,7 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
                     viewModel.startNew()
                     name = "Scan ${LocalDate.now()}"
                 })
+                Screen.CAMERA -> CameraScreen(viewModel, snackbar)
                 Screen.ADDED -> AddedScreen(viewModel, actions, snackbar)
                 Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
                 Screen.PAGE -> PageScreen(viewModel, snackbar)

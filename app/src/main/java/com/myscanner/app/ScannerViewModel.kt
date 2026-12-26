@@ -16,6 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -24,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** [depth] says how far a screen is from the front page. */
-enum class Screen(val depth: Int) { HOME(0), ADDED(1), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2) }
+enum class Screen(val depth: Int) { HOME(0), ADDED(1), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2), CAMERA(1) }
 
 enum class Folder(val title: String, val path: String) {
     DOWNLOADS("Downloads", Environment.DIRECTORY_DOWNLOADS),
@@ -144,8 +145,46 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         runTask("Making your page clear", "Could not add the page") {
             val added = withContext(Dispatchers.IO) { uris.map { store.importScan(it) } }
             setPages((if (replaceLast) _pages.value.dropLast(1) else _pages.value) + added)
+            state["ownCamera"] = false
             go(Screen.ADDED)
         }
+    }
+
+    private val photoQueue = Mutex()
+    private val _photosWaiting = MutableStateFlow(0)
+    val photosWaiting = _photosWaiting.asStateFlow()
+
+    /** True when the last pages came from our own camera, so "Take another page" opens that one again. */
+    val usesOwnCamera: Boolean get() = state["ownCamera"] ?: false
+
+    fun openCamera() {
+        state["ownCamera"] = true
+        go(Screen.CAMERA)
+    }
+
+    /** Works on photos one after another in the background, so the next one can be taken at once. */
+    fun addPhoto(photo: File) {
+        _photosWaiting.value++
+        viewModelScope.launch {
+            photoQueue.withLock {
+                try {
+                    val path = withContext(Dispatchers.IO) { store.importPhoto(photo) }
+                    setPages(_pages.value + path)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    say("One photo could not be added. Please take it again.")
+                } finally {
+                    photo.delete()
+                    _photosWaiting.value--
+                }
+            }
+        }
+    }
+
+    fun finishPhotos() = runTask("Preparing your photos", "Could not prepare the photos") {
+        _photosWaiting.first { it == 0 }
+        if (_pages.value.isNotEmpty()) go(Screen.SAVE)
     }
 
     fun addFiles(uris: List<Uri>) {
@@ -339,7 +378,7 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
     fun appHidden() {
         val session = readyUpdate ?: return
         val nothingUnsaved = _pages.value.isEmpty() || _savedPdf.value != null
-        if (_busy.value != null || !nothingUnsaved || !updater.canUpdateAlone()) return
+        if (_busy.value != null || _photosWaiting.value > 0 || !nothingUnsaved || !updater.canUpdateAlone()) return
         readyUpdate = null
         runCatching { updater.commit(session) }
     }

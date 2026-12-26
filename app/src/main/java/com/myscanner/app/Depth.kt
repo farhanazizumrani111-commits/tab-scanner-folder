@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -275,21 +276,30 @@ fun PaperScene(modifier: Modifier = Modifier) {
 
 /** A solid button that sinks when it is pressed. */
 @Composable
-fun DepthButton(text: String, @DrawableRes icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun DepthButton(
+    text: String,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+    colors: DepthColors = AmberDepth,
+    ink: Color = Color(0xFF3A2600),
+) {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val sink by animateDpAsState(if (pressed) 5.dp else 0.dp, tween(80), label = "sink")
     val shape = RoundedCornerShape(20.dp)
     Box(modifier.alpha(if (enabled) 1f else 0.6f)) {
-        Box(Modifier.matchParentSize().padding(top = 7.dp).shadow(10.dp, shape).background(Color(0xFFB06A00), shape))
-        CompositionLocalProvider(LocalContentColor provides Color(0xFF3A2600)) {
+        Box(Modifier.matchParentSize().padding(top = 7.dp).shadow(10.dp, shape).background(colors.edge, shape))
+        CompositionLocalProvider(LocalContentColor provides ink) {
             Row(
                 modifier = Modifier
                     .padding(bottom = 7.dp)
                     .offset { androidx.compose.ui.unit.IntOffset(0, sink.roundToPx()) }
                     .fillMaxWidth()
                     .clip(shape)
-                    .background(Brush.verticalGradient(listOf(Color(0xFFFFDD85), Color(0xFFFFB81F))))
+                    .background(Brush.verticalGradient(listOf(colors.light, colors.base)))
                     .clickable(touch, null, enabled, role = Role.Button, onClick = onClick)
                     .heightIn(min = 64.dp)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -297,8 +307,11 @@ fun DepthButton(text: String, @DrawableRes icon: Int, onClick: () -> Unit, modif
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PictureIcon(icon, Modifier.size(30.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(text, style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(text, style = MaterialTheme.typography.titleLarge)
+                    if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -307,6 +320,8 @@ fun DepthButton(text: String, @DrawableRes icon: Int, onClick: () -> Unit, modif
 /** Colours for one raised icon: the lit face and the edge below it. */
 class DepthColors(val light: Color, val base: Color, val edge: Color)
 
+val AmberDepth = DepthColors(Color(0xFFFFDD85), Color(0xFFFFB81F), Color(0xFFB06A00))
+val WhiteDepth = DepthColors(Color.White, Color(0xFFDCEBF5), Color(0xFF7FA6BF))
 val GreenDepth = DepthColors(Color(0xFF55D3A0), Color(0xFF17916A), Color(0xFF0B5C42))
 val VioletDepth = DepthColors(Color(0xFFA598FF), Color(0xFF5A47D1), Color(0xFF35278A))
 val CoralDepth = DepthColors(Color(0xFFFF9C80), Color(0xFFD9502F), Color(0xFF8F2C14))

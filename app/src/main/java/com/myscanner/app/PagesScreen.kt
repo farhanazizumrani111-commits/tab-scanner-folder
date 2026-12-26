@@ -89,7 +89,7 @@ fun PagesScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                     DepthButton(
                         text = if (pages.isEmpty()) "Take a photo" else "Take another page",
                         icon = R.drawable.ic_add_page,
-                        onClick = actions.scan,
+                        onClick = if (viewModel.usesOwnCamera) viewModel::openCamera else actions.scan,
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                         enabled = busy == null,
                     )

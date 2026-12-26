@@ -54,6 +54,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
+    // Our own camera, for whole photos.
+    val camera = "1.5.1"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-view:$camera")
+
     // On-device document scanner. No API key or account needed.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
