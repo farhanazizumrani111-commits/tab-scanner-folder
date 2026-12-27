@@ -54,6 +54,24 @@ class PaperFinderTest {
     }
 
     @Test
+    fun `finds the sheet and not the mat it lies on`() {
+        val mat = listOf(Spot(0.1f, 0.06f), Spot(0.88f, 0.08f), Spot(0.93f, 0.95f), Spot(0.05f, 0.94f))
+        val around = scene(mat, 150, 50, falloff = 0.1f)
+        val onSheet = scene(sheet, 225, 0, falloff = 0.1f)
+        val inSheet = scene(sheet, 255, 0, falloff = 0f)
+        assertFound(IntArray(around.size) { if (inSheet[it] > 60) onSheet[it] else around[it] }, sheet)
+    }
+
+    @Test
+    fun `two sheets above each other are not one sheet`() {
+        val upper = listOf(Spot(0.3f, 0.05f), Spot(0.7f, 0.05f), Spot(0.71f, 0.5f), Spot(0.29f, 0.5f))
+        val lower = listOf(Spot(0.28f, 0.68f), Spot(0.72f, 0.68f), Spot(0.73f, 0.95f), Spot(0.27f, 0.95f))
+        val one = scene(upper, 225, 70, falloff = 0.1f)
+        val other = scene(lower, 225, 70, falloff = 0.1f)
+        assertFound(IntArray(one.size) { maxOf(one[it], other[it]) }, upper)
+    }
+
+    @Test
     fun `finds a dark cover on a bright table`() = assertFound(scene(sheet, 45, 210, falloff = 0.1f), sheet)
 
     @Test
@@ -70,5 +88,26 @@ class PaperFinderTest {
     @Test
     fun `a triangle is not a sheet`() {
         assertNull(PaperFinder.find(scene(listOf(Spot(0.5f, 0.1f), Spot(0.9f, 0.9f), Spot(0.1f, 0.9f)), 225, 60), width, height))
+    }
+
+    @Test
+    fun `corners turn with the picture`() {
+        val corners = Corners(sheet)
+        val once = corners.turned(1)
+        // What was the bottom left corner is the top left one after a turn to the right.
+        assertTrue(once.points[0].distanceTo(Spot(1f - sheet[3].y, sheet[3].x)) < 0.001f)
+        assertTrue(once.turned(3).distanceTo(corners) < 0.001f)
+    }
+
+    @Test
+    fun `corners can be kept as text`() {
+        assertTrue(Corners.fromText(Corners(sheet).toText())!!.distanceTo(Corners(sheet)) < 0.001f)
+        assertNull(Corners.fromText("not corners"))
+    }
+
+    @Test
+    fun `a corner cannot be pulled across the sheet`() {
+        assertNotNull(Corners(sheet).withCorner(0, Spot(0.1f, 0.05f)))
+        assertNull(Corners(sheet).withCorner(0, Spot(0.9f, 0.95f)))
     }
 }

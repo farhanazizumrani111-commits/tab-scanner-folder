@@ -151,10 +151,11 @@ class PageStore(private val context: Context) {
     }
 
     /**
-     * Adds a photo from our own camera. The whole photo is always kept. With [cutOut] the paper in it is cut out as well,
-     * and [seen] is where the camera saw the paper last, in case it cannot be found in the photo itself.
+     * Adds a photo from our own camera and makes a scan of it: the paper is cut out and straightened, the page becomes
+     * white and the writing dark. The whole photo is always kept too. [seen] is where the camera saw the paper last, in
+     * case it cannot be found in the photo itself. A photo of something else stays as it is.
      */
-    fun importPhoto(photo: File, cutOut: Boolean, seen: Corners?): String {
+    fun importPhoto(photo: File, seen: Corners?): String {
         val whole = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val longest = max(info.size.width, info.size.height)
@@ -164,36 +165,85 @@ class PageStore(private val context: Context) {
             }
         }
         val id = UUID.randomUUID().toString()
-        val paper = if (cutOut) (findPaper(whole) ?: seen)?.let { cutTo(whole, it) } else null
-        // Both files are written at the same time, because writing them is the slowest part.
-        val cutFile = paper?.let { CompletableFuture.supplyAsync { storePage(it, id + CUT) } }
-        val wholeFile = storePage(whole, id)
-        return cutFile?.join() ?: wholeFile
+        val corners = findPaper(whole) ?: seen
+        if (corners == null) {
+            val look = bestLook(whole, cutOut = false)
+            return withLook(storePage(whole, id), look)
+        }
+        keepCorners(id, corners)
+        val paper = cutTo(whole, corners)
+        // The files are written at the same time, because writing them is the slowest part.
+        val wholeFile = CompletableFuture.runAsync { storePage(whole, id) }
+        val path = storeScan(paper, id)
+        wholeFile.join()
+        return path
     }
+
+    /** Stores a cut out page together with the look that suits it, and gives the page in that look. */
+    private fun storeScan(paper: Bitmap, id: String, look: PageLook = bestLook(paper, cutOut = true)): String {
+        val name = id + CUT
+        if (look == PageLook.ORIGINAL) return storePage(paper, name)
+        // Taken from memory, so the page does not have to be read again.
+        val pixels = pixelsOf(paper)
+        val width = paper.width
+        val height = paper.height
+        val plain = CompletableFuture.runAsync { storePage(paper, name) }
+        val target = File(dir, "$name.${look.name}.jpg")
+        synchronized(cleaning) {
+            PageCleaner.clean(pixels, width, height, look)
+            storeWhole(Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888), target)
+        }
+        plain.join()
+        return target.path
+    }
+
+    private fun bestLook(page: Bitmap, cutOut: Boolean): PageLook {
+        val scale = min(1.0, 900.0 / max(page.width, page.height))
+        val small = page.scale(scaled(page.width, scale), scaled(page.height, scale))
+        val look = PageCleaner.bestLook(pixelsOf(small), small.width, small.height, cutOut)
+        if (small !== page) small.recycle()
+        return look
+    }
+
+    private fun pixelsOf(bitmap: Bitmap) =
+        IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
 
     /** Adds a page from Google's scanner, which has cut it out already. */
     fun importScan(uri: Uri): String = importImage(uri)
 
-    /** The other version of a page: the paper cut out, or the whole photo again. Null when no paper is found. */
-    fun otherCut(path: String): String? {
-        val id = idOf(path)
-        val name = if (isCut(path)) id else id + CUT
-        val file = File(dir, "$name.jpg")
-        if (!file.exists()) {
-            if (isCut(path)) return null
-            val whole = decode(File(dir, "$id.jpg").path)
-            val corners = findPaper(whole) ?: return null
-            storePage(cutTo(whole, corners), name)
-            whole.recycle()
-        }
-        return withLook(file.path, lookOf(path))
+    /** The untouched photo a page was made from. */
+    fun wholePhoto(path: String): String = File(dir, "${idOf(path)}.jpg").path
+
+    /** Where the paper is in the whole photo, or a frame to start from when that is not known. */
+    fun cornersOf(path: String): Corners {
+        val kept = cornersFile(idOf(path))
+        if (kept.exists()) Corners.fromText(kept.readText())?.let { return it }
+        return preview(File(wholePhoto(path)), 960)?.let { findPaper(it) } ?: Corners.START
+    }
+
+    /** Cuts the paper out again at [corners]. It gets a new name, so the page before it can be brought back. */
+    fun cutAgain(path: String, corners: Corners): String {
+        val photo = File(wholePhoto(path))
+        val id = UUID.randomUUID().toString()
+        val whole = decode(photo.path)
+        val paper = cutTo(whole, corners)
+        whole.recycle()
+        photo.copyTo(File(dir, "$id.jpg"))
+        keepCorners(id, corners)
+        return if (isCut(path)) storeScan(paper, id, lookOf(path)) else storeScan(paper, id)
+    }
+
+    private fun cornersFile(id: String) = File(dir, "$id.corners")
+
+    private fun keepCorners(id: String, corners: Corners) {
+        dir.mkdirs()
+        cornersFile(id).writeText(corners.toText())
     }
 
     private fun findPaper(photo: Bitmap): Corners? {
         val step = max(1, max(photo.width, photo.height) / 480)
         val small = photo.scale(photo.width / step, photo.height / step)
-        val light = IntArray(small.width * small.height)
-        small.getPixels(light, 0, small.width, 0, 0, small.width, small.height)
+        val light = pixelsOf(small)
         val colour = IntArray(light.size)
         for (at in light.indices) {
             val red = light[at] shr 16 and 255
@@ -209,8 +259,11 @@ class PageStore(private val context: Context) {
     private fun cutTo(photo: Bitmap, corners: Corners): Bitmap {
         val (a, b, c, d) = corners.points.map { Pair(it.x * photo.width, it.y * photo.height) }
         fun length(from: Pair<Float, Float>, to: Pair<Float, Float>) = hypot(to.first - from.first, to.second - from.second)
-        val width = max(length(a, b), length(d, c)).coerceAtLeast(16f)
-        val height = max(length(a, d), length(b, c)).coerceAtLeast(16f)
+        var width = max(length(a, b), length(d, c)).coerceAtLeast(16f)
+        var height = max(length(a, d), length(b, c)).coerceAtLeast(16f)
+        // A slanted photo makes a sheet look shorter. What is nearly A4 becomes exactly A4, so it fills a PDF page.
+        val shape = max(width, height) / min(width, height)
+        if (shape in 1.33f..1.5f) if (height > width) height = width * A4_SHAPE else width = height * A4_SHAPE
         val move = Matrix()
         move.setPolyToPoly(
             floatArrayOf(a.first, a.second, b.first, b.second, c.first, c.second, d.first, d.second), 0,
@@ -240,6 +293,8 @@ class PageStore(private val context: Context) {
             bitmap.recycle()
             storePage(turned, turnedId + part)
         }
+        val corners = cornersFile(id)
+        if (corners.exists()) Corners.fromText(corners.readText())?.let { keepCorners(turnedId, it.turned(quarters)) }
         return withLook(File(dir, "$turnedId${if (isCut(path)) CUT else ""}.jpg").path, lookOf(path))
     }
 
@@ -261,11 +316,15 @@ class PageStore(private val context: Context) {
     private fun clean(original: File, target: File, look: PageLook) {
         val bitmap = BitmapFactory.decodeFile(original.path, BitmapFactory.Options().apply { inMutable = true })
             ?: throw IOException("A page could not be read")
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val pixels = pixelsOf(bitmap)
         PageCleaner.clean(pixels, bitmap.width, bitmap.height, look)
         bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        // Written under another name first, so a half-written page is never used.
+        storeWhole(bitmap, target)
+    }
+
+    /** Written under another name first, so a half-written page is never used. */
+    private fun storeWhole(bitmap: Bitmap, target: File) {
+        dir.mkdirs()
         val temp = File(dir, "${UUID.randomUUID()}.part")
         temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
         bitmap.recycle()
@@ -380,6 +439,7 @@ class PageStore(private val context: Context) {
             return Bitmap.createBitmap(pixels, small.width, small.height, Bitmap.Config.ARGB_8888)
         }
 
+        private const val A4_SHAPE = 1.4142f
         private const val MAX_EDGE = 2400
         private const val QUALITY = 90
         private const val SMALL_EDGE = 1500

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 
-/** Shown after every photo: the photo as it was taken, the looks to choose from, and another page or finished. */
+/** Shown after every photo: the finished scan, the looks to choose from, and another page or finished. */
 @Composable
 fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: SnackbarHostState) {
     val pages by viewModel.pages.collectAsStateWithLifecycle()
@@ -113,15 +114,10 @@ fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                                 Text("I'm finished", style = MaterialTheme.typography.titleLarge)
                             }
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                                val part = Modifier.weight(1f).heightIn(min = 48.dp)
-                                if (index == pages.lastIndex) TextButton(again, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Retake") }
-                                if (viewModel.usesOwnCamera) {
-                                    TextButton({ viewModel.changeCut(path) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) {
-                                        SmallLabel(if (PageStore.isCut(path)) "Whole photo" else "Cut out")
-                                    }
-                                }
-                                TextButton({ viewModel.rotatePage(path) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Turn") }
-                                TextButton({ viewModel.removePage(index) }, part, enabled = ready, contentPadding = PaddingValues(2.dp)) { SmallLabel("Remove") }
+                                if (index == pages.lastIndex) SmallTool("Retake", ready, again)
+                                SmallTool("Edges", ready) { viewModel.go(Screen.CORNERS) }
+                                SmallTool("Turn", ready) { viewModel.rotatePage(path) }
+                                SmallTool("Remove", ready) { viewModel.removePage(index) }
                             }
                         }
                     }
@@ -150,7 +146,11 @@ fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
                     }
                 }
                 Text(
-                    if (pages.size > 1) "Page ${index + 1} of ${pages.size}" else "Your photo. Tap it to see it large",
+                    when {
+                        pages.size > 1 -> "Page ${index + 1} of ${pages.size}"
+                        PageStore.isCut(path) -> "Your scan. Tap it to see it large"
+                        else -> "Your photo. Tap it to see it large"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
                 if (pages.size > 1) {
@@ -173,4 +173,8 @@ fun AddedScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: 
 }
 
 @Composable
-private fun SmallLabel(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+private fun RowScope.SmallTool(text: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.weight(1f).heightIn(min = 48.dp), enabled = enabled, contentPadding = PaddingValues(2.dp)) {
+        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}

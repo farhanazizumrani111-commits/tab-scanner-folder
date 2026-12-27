@@ -93,7 +93,7 @@ import kotlin.math.max
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Our own camera. It takes the photo at once and keeps all of it. */
+/** Our own camera. It takes the photo at once, and the app makes a scan of it. */
 @Composable
 fun CameraScreen(viewModel: ScannerViewModel, actions: ScannerActions, snackbar: SnackbarHostState) {
     val context = LocalContext.current
@@ -203,7 +203,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                 override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                     taking = false
                     taken = true
-                    viewModel.addPhoto(file, cutOut = automatic, seen = corners)
+                    viewModel.addPhoto(file, corners)
                 }
 
                 override fun onError(problem: ImageCaptureException) {
@@ -215,7 +215,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
         )
     }
 
-    // Automatic looks at a few small pictures a second and takes the photo once the paper is still.
+    // Automatic follows the paper in small pictures and takes the photo as soon as the hand is calm.
     val takeNow by rememberUpdatedState(::take)
     DisposableEffect(automatic) {
         seen = null
@@ -227,6 +227,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
         }
         val opened = SystemClock.elapsedRealtime()
         val watch = SteadyWatch(opened, viewModel.lastTaken)
+        val hand = HandSteadiness(context).apply { start() }
         val worker = Executors.newSingleThreadExecutor()
         var lastFound = opened
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
@@ -234,15 +235,16 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
             val found = frame.use { lookForPaper(it, seen?.corners) }
             view.post {
                 val now = SystemClock.elapsedRealtime()
-                seen = found
-                hold = watch.update(found.corners, now)
+                hold = watch.update(found.corners, now, hand.turning)
+                seen = Seen(watch.sheet, found.shape)
                 if (found.corners != null) lastFound = now
-                nothingFound = now - lastFound > 5_000
+                nothingFound = now - lastFound > 3_000
                 if (hold >= 1f) takeNow()
             }
         }
         onDispose {
             controller.clearImageAnalysisAnalyzer()
+            hand.stop()
             worker.shutdown()
         }
     }
@@ -330,7 +332,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                     }
                     counter()
                     shutter()
-                    Hint(automatic, seen?.corners != null, nothingFound)
+                    Hint(automatic, seen?.corners, nothingFound)
                     ModeSwitch(automatic, viewModel::setAutomatic, stacked = true)
                 }
             }
@@ -341,7 +343,7 @@ private fun Camera(viewModel: ScannerViewModel, actions: ScannerActions) {
                     lamp()
                 }
                 picture(Modifier.weight(1f).fillMaxWidth())
-                Hint(automatic, seen?.corners != null, nothingFound)
+                Hint(automatic, seen?.corners, nothingFound)
                 ModeSwitch(automatic, viewModel::setAutomatic, stacked = false)
                 Row(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(16.dp),
@@ -415,12 +417,12 @@ private fun DrawScope.drawPaper(seen: Seen, hold: Float) {
 
 /** One short line, so the picture never jumps when the words change. */
 @Composable
-private fun Hint(automatic: Boolean, found: Boolean, nothingFound: Boolean) {
+private fun Hint(automatic: Boolean, paper: Corners?, nothingFound: Boolean) {
     Text(
         when {
             !automatic -> "Tap the big button"
-            found -> "Hold still"
-            nothingFound -> "No paper found. Tap the button"
+            paper != null -> if (paper.complete) "Paper found" else "Move back a little"
+            nothingFound -> "Tap the big button"
             else -> "Point at your paper"
         },
         color = Color.White,
@@ -430,7 +432,7 @@ private fun Hint(automatic: Boolean, found: Boolean, nothingFound: Boolean) {
     )
 }
 
-/** Manual keeps the whole photo. Automatic finds the paper, takes the photo by itself and cuts the paper out. */
+/** In Manual a person takes the photo. Automatic takes it by itself. The scan made from it is the same. */
 @Composable
 private fun ModeSwitch(automatic: Boolean, onChange: (Boolean) -> Unit, stacked: Boolean) {
     val shape = MaterialTheme.shapes.large
@@ -438,7 +440,7 @@ private fun ModeSwitch(automatic: Boolean, onChange: (Boolean) -> Unit, stacked:
         val chosen = auto == automatic
         ModeLabel(
             title = if (auto) "Automatic" else "Manual",
-            text = if (auto) "takes it for you" else "whole photo",
+            text = if (auto) "takes it for you" else "you tap",
             modifier = modifier.clip(shape).background(if (chosen) Color.White else Color.Transparent)
                 .selectable(chosen, role = Role.RadioButton) { onChange(auto) },
             ink = if (chosen) Color(0xFF0A2F49) else Color.White,

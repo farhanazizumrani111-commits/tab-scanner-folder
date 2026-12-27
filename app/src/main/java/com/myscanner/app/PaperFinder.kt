@@ -7,13 +7,56 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** A point as a share of the picture: 0,0 is the top left corner and 1,1 the bottom right one. */
-data class Spot(val x: Float, val y: Float)
+data class Spot(val x: Float, val y: Float) {
+    fun distanceTo(other: Spot): Float = hypot(x - other.x, y - other.y)
+}
 
 /** Four corners, clockwise from the top left. */
 data class Corners(val points: List<Spot>) {
     /** The largest distance any corner moved, as a share of the picture. */
-    fun distanceTo(other: Corners): Float =
-        points.zip(other.points).maxOf { (a, b) -> hypot(a.x - b.x, a.y - b.y) }
+    fun distanceTo(other: Corners): Float = points.zip(other.points) { a, b -> a.distanceTo(b) }.max()
+
+    /** A step from here to [other]. A [share] of 1 goes all the way. */
+    fun towards(other: Corners, share: Float) =
+        Corners(points.zip(other.points) { a, b -> Spot(a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share) })
+
+    /** The same corners after the picture was turned to the right by [quarters]. */
+    fun turned(quarters: Int): Corners {
+        var now = points
+        repeat(Math.floorMod(quarters, 4)) {
+            val turned = now.map { Spot(1f - it.y, it.x) }
+            now = listOf(turned[3], turned[0], turned[1], turned[2])
+        }
+        return Corners(now)
+    }
+
+    /** The same corners with one of them moved, or null when that would no longer be a sheet. */
+    fun withCorner(index: Int, to: Spot): Corners? {
+        val moved = Corners(points.toMutableList().also { it[index] = Spot(to.x.coerceIn(0f, 1f), to.y.coerceIn(0f, 1f)) })
+        return moved.takeIf { it.isSheet() }
+    }
+
+    /** True when the corners go round once, clockwise, with room inside. */
+    private fun isSheet() = (0..3).all { i ->
+        val (a, b, c) = List(3) { points[(i + it) % 4] }
+        (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.004f
+    }
+
+    /** False when the sheet runs out of the picture, so that a part of it would be missing in the photo. */
+    val complete get() = points.all { it.x in 0.004f..0.996f && it.y in 0.004f..0.996f }
+
+    /** One line of text, to keep them with the photo. */
+    fun toText() = points.joinToString(" ") { "${it.x} ${it.y}" }
+
+    companion object {
+        fun fromText(text: String): Corners? {
+            val numbers = text.trim().split(' ').mapNotNull { it.toFloatOrNull() }
+            return if (numbers.size == 8) Corners(numbers.chunked(2) { (x, y) -> Spot(x, y) }) else null
+        }
+
+        /** Corners a little inside the picture, for when nothing was found and a person has to place them. */
+        val START = Corners(listOf(Spot(0.08f, 0.08f), Spot(0.92f, 0.08f), Spot(0.92f, 0.92f), Spot(0.08f, 0.92f)))
+    }
 }
 
 /**
@@ -25,6 +68,9 @@ object PaperFinder {
     const val FINE = 240
     const val QUICK = 150
 
+    /** Below this it is more likely a piece of furniture than a sheet, and the whole photo is the better choice. */
+    private const val SURE = 0.95f
+
     /**
      * [light] holds the brightness of every point, 0 to 255, row by row. [colour] says how colourful each point is, from
      * 0 for grey. Paper is white and wood is not, so colour finds paper on a table that is just as bright. [last] is where
@@ -35,35 +81,81 @@ object PaperFinder {
         val w = width / step
         val h = height / step
         if (w < 24 || h < 24) return null
-        val small = shrunk(light, width, step, w, h)
+        val plain = shrunk(light, width, step, w, h)
         val tint = colour?.let { shrunk(it, width, step, w, h) }
-        val white = if (tint == null) small else IntArray(small.size) { (small[it] - 2 * tint[it]).coerceIn(0, 255) }
-        val edges = EdgeLines(small, tint, w, h)
+        val whiteness = if (tint == null) plain else IntArray(plain.size) { (plain[it] - 2 * tint[it]).coerceIn(0, 255) }
+        // Writing is full of small edges that hide the pale edge of the paper. It is thin, so it can be taken out first.
+        val white = withoutWriting(whiteness, w, h, if (detail >= FINE) 3 else 2)
+        val edges = EdgeLines(white, w, h)
 
         val shapes = ArrayList<List<P>>()
         val whiteLevel = splitLevel(white)
         for (offset in intArrayOf(0, -14, 14, 30)) {
             largestArea(BooleanArray(white.size) { white[it] > whiteLevel + offset }, w, h)?.let { shapes += it }
         }
+        // A white sheet on something that is bright as well, such as a mat on a darker table.
+        val brighter = splitLevel(white.filter { it > whiteLevel }.toIntArray())
+        largestArea(BooleanArray(white.size) { white[it] > brighter }, w, h)?.let { shapes += it }
         // A dark cover or a dark screen on something bright.
-        val middle = splitLevel(small)
-        largestArea(BooleanArray(small.size) { small[it] <= middle }, w, h)?.let { shapes += it }
+        val middle = splitLevel(plain)
+        val dark = BooleanArray(plain.size) { plain[it] <= middle }
+        largestArea(shrink(grow(dark, w, h), w, h), w, h)?.let { shapes += it }
         shapes += fourLines(edges.lines(if (detail >= FINE) 16 else 12), w, h)
 
-        var best: Corners? = null
-        var bestScore = 0f
-        for (shape in shapes) {
-            val score = score(shape, edges, white, w, h) ?: continue
-            val corners = Corners(
-                clockwiseFromTopLeft(shape).map { Spot((it.x / w).coerceIn(0f, 1f), (it.y / h).coerceIn(0f, 1f)) }
-            )
-            val total = score + if (last != null && corners.distanceTo(last) < 0.04f) 0.12f else 0f
-            if (total > bestScore) {
-                bestScore = total
-                best = corners
+        val sheets = shapes.mapNotNull { judge(it, edges, white, w, h, last) }
+        val best = sheets.maxByOrNull { it.score }?.takeIf { it.score > SURE } ?: return null
+        // A sheet on a mat or on a table top: both have four sides, and the clearly whiter one inside is the paper. Some
+        // shapes are half sheet and half mat, so this goes on until nothing whiter lies inside.
+        val clear = sheets.filter { it.contrast > 25f && it.weakest >= max(0.6f, best.weakest - 0.2f) && it.size > best.size * 0.35f }
+        var sheet = best
+        while (true) {
+            sheet = clear.filter { it.size < sheet.size * 0.93f && it.liesIn(sheet) }.maxByOrNull { it.score } ?: break
+        }
+        return cornersOf(onEdges(sheet.quad, edges, max(w, h) / 60 + 1, whiter = sheet.contrast > 0f), w, h)
+    }
+
+    private fun cornersOf(quad: List<P>, w: Int, h: Int) =
+        Corners(quad.map { Spot((it.x / w).coerceIn(0f, 1f), (it.y / h).coerceIn(0f, 1f)) })
+
+    /** Lays every side exactly on the edge it runs along, leaving out points where something lies over the edge. */
+    private fun onEdges(quad: List<P>, edges: EdgeLines, reach: Int, whiter: Boolean): List<P> {
+        val sides = (0..3).map { i ->
+            val a = quad[i]
+            val b = quad[(i + 1) % 4]
+            val length = hypot(b.x - a.x, b.y - a.y)
+            val straight = Line(a.x, a.y, (b.x - a.x) / length, (b.y - a.y) / length)
+            var points = edges.pointsNear(a.x, a.y, b.x, b.y, reach, whiter).chunked(2) { (x, y) -> P(x, y) }
+            var line = straight
+            for (near in floatArrayOf(1.5f, 0.8f)) {
+                if (points.size < 8) break
+                line = fit(points)
+                val distances = points.map { line.distanceTo(it) }
+                val usual = distances.sorted()[distances.size / 2]
+                points = points.filterIndexed { n, _ -> distances[n] <= usual * 1.5f + near }
+            }
+            if (points.size >= 8) line = fit(points)
+            // Nearly the same direction, or it followed something else.
+            if (abs(line.dx * straight.dy - line.dy * straight.dx) < 0.12f) line else straight
+        }
+        val fine = (0..3).map { i -> crossing(sides[(i + 3) % 4], sides[i]) ?: return quad }
+        return if (fine.zip(quad).all { (a, b) -> hypot(a.x - b.x, a.y - b.y) < reach * 3f }) fine else quad
+    }
+
+    /** Four sides that could be a sheet. [contrast] and [weakest] are what [compare] says. */
+    private class Sheet(
+        val quad: List<P>, val size: Float, val score: Float, val contrast: Float, val weakest: Float,
+    ) {
+        /** True when all corners lie inside the [other] sheet or very near to it. */
+        fun liesIn(other: Sheet): Boolean {
+            val near = hypot(other.quad[0].x - other.quad[2].x, other.quad[0].y - other.quad[2].y) * 0.04f
+            return quad.all { p ->
+                (0..3).all { i ->
+                    val a = other.quad[i]
+                    val b = other.quad[(i + 1) % 4]
+                    ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / hypot(b.x - a.x, b.y - a.y) > -near
+                }
             }
         }
-        return best
     }
 
     /** Every four lines that could be the sides of a sheet. */
@@ -93,7 +185,8 @@ object PaperFinder {
     }
 
     /** How much a shape looks like a sheet, or null when it does not. */
-    private fun score(quad: List<P>, edges: EdgeLines, white: IntArray, w: Int, h: Int): Float? {
+    private fun judge(shape: List<P>, edges: EdgeLines, white: IntArray, w: Int, h: Int, last: Corners?): Sheet? {
+        val quad = clockwiseFromTopLeft(shape)
         val share = sizeOf(quad) / (w * h)
         if (share < 0.1f || share > 0.97f) return null
         if ((0..3).any { hypot(quad[it].x - quad[(it + 1) % 4].x, quad[it].y - quad[(it + 1) % 4].y) < max(w, h) * 0.14f }) return null
@@ -113,35 +206,85 @@ object PaperFinder {
             sides++
         }
         if (sides < 3 || sum / sides < 0.72f) return null
-        val difference = whiter(quad, white, w, h)
-        // Paper is whiter than its surroundings. Something dark has to stand out much more to count.
-        if (difference > -28f && difference < 9f) return null
-        return sum / sides + 0.5f * min(share, 0.6f) + (difference / 90f).coerceIn(-0.1f, 0.4f) - (4 - sides) * 0.15f
+        val (difference, weakest) = compare(quad, white, w, h)
+        // Paper is whiter than its surroundings. Something dark has to stand out much more to count, and on every side.
+        if (difference < 9f && (difference > -28f || weakest < 0.6f)) return null
+        val corners = cornersOf(quad, w, h)
+        val score = sum / sides + 0.5f * min(share, 0.6f) + (difference / 90f).coerceIn(-0.1f, 0.4f) - (4 - sides) * 0.15f -
+            // Where the paper goes on beyond a side, that side is only a line or a picture on the page.
+            0.8f * (0.8f - weakest).coerceAtLeast(0f) -
+            // Two sheets with some table between them are not one sheet.
+            (if (difference > 0f) 0.8f * (0.85f - evenness(quad, white, w)).coerceAtLeast(0f) else 0f) +
+            // The answer should not jump between two that are equally good.
+            if (last != null && corners.distanceTo(last) < 0.04f) 0.12f else 0f
+        return Sheet(quad, sizeOf(quad), score, difference, weakest)
     }
 
-    /** How much whiter the inside is than what lies just around it. */
-    private fun whiter(quad: List<P>, white: IntArray, w: Int, h: Int): Float {
+    /**
+     * How much whiter the inside is than what lies just around it, and the share of the weakest side on which that is so.
+     * Below 0 the inside is darker.
+     */
+    private fun compare(quad: List<P>, white: IntArray, w: Int, h: Int): Pair<Float, Float> {
         val cx = quad.map { it.x }.average().toFloat()
         val cy = quad.map { it.y }.average().toFloat()
-        var inside = 0f
-        var outside = 0f
-        var used = 0
-        for (i in 0..3) {
-            val next = quad[(i + 1) % 4]
-            for (step in 1..15) {
-                val x = quad[i].x + (next.x - quad[i].x) * step / 16f
-                val y = quad[i].y + (next.y - quad[i].y) * step / 16f
+        val differences = Array(4) { side ->
+            val from = quad[side]
+            val to = quad[(side + 1) % 4]
+            FloatArray(15) { step ->
+                val x = from.x + (to.x - from.x) * (step + 1) / 16f
+                val y = from.y + (to.y - from.y) * (step + 1) / 16f
                 val far = hypot(cx - x, cy - y).coerceAtLeast(1f)
                 val ix = (cx - x) / far * 5f
                 val iy = (cy - y) / far * 5f
-                val a = at(white, x + ix, y + iy, w, h) ?: continue
-                val b = at(white, x - ix, y - iy, w, h) ?: continue
-                inside += a
-                outside += b
-                used++
+                val inside = at(white, x + ix, y + iy, w, h)
+                val outside = at(white, x - ix, y - iy, w, h)
+                if (inside == null || outside == null) Float.NaN else (inside - outside).toFloat()
             }
         }
-        return if (used == 0) 0f else (inside - outside) / used
+        val all = differences.flatMap { side -> side.filter { !it.isNaN() } }
+        if (all.isEmpty()) return 0f to 0f
+        val mean = all.average().toFloat()
+        val weakest = differences.minOf { side ->
+            val known = side.filter { !it.isNaN() }
+            if (known.size < 6) 1f else known.count { if (mean > 0) it > 9f else it < -9f }.toFloat() / known.size
+        }
+        return mean to weakest
+    }
+
+    /** The share of the inside that is about as white as its white parts. Even a deep shadow still counts as white. */
+    private fun evenness(quad: List<P>, white: IntArray, w: Int): Float {
+        val values = IntArray(225) { n ->
+            val s = (n % 15 + 1) / 16f
+            val t = (n / 15 + 1) / 16f
+            val x = (quad[0].x * (1 - s) + quad[1].x * s) * (1 - t) + (quad[3].x * (1 - s) + quad[2].x * s) * t
+            val y = (quad[0].y * (1 - s) + quad[1].y * s) * (1 - t) + (quad[3].y * (1 - s) + quad[2].y * s) * t
+            white[(y.toInt() * w + x.toInt()).coerceIn(0, white.size - 1)]
+        }
+        values.sort()
+        val least = values[180] * 0.55f
+        return values.count { it >= least } / 225f
+    }
+
+    /**
+     * Fills everything dark that is thinner than twice the [reach] with the white around it: every point takes the
+     * brightest value near it, and after that the darkest of those.
+     */
+    private fun withoutWriting(white: IntArray, w: Int, h: Int, reach: Int): IntArray {
+        val span = 2 * reach + 1
+        val line = IntArray(max(w, h) + 2 * reach)
+        fun pass(of: IntArray, start: Int, step: Int, count: Int, flip: Int) {
+            for (i in 0 until count + 2 * reach) line[i] = of[start + (i - reach).coerceIn(0, count - 1) * step] xor flip
+            // The largest of two, then of four, and two of those cover the whole span.
+            for (i in 0 until count + 2 * reach - 1) line[i] = max(line[i], line[i + 1])
+            for (i in 0 until count + 2 * reach - 3) line[i] = max(line[i], line[i + 2])
+            for (i in 0 until count) of[start + i * step] = max(line[i], line[i + span - 4]) xor flip
+        }
+        val result = white.copyOf()
+        for (flip in intArrayOf(0, 255)) {
+            for (y in 0 until h) pass(result, y * w, 1, w, flip)
+            for (x in 0 until w) pass(result, x, w, h, flip)
+        }
+        return result
     }
 
     private fun shrunk(values: IntArray, width: Int, step: Int, w: Int, h: Int) = IntArray(w * h) { at ->
@@ -180,9 +323,7 @@ object PaperFinder {
     }
 
     /** The corners of the largest connected area, when it has four straight sides. */
-    private fun largestArea(mask: BooleanArray, w: Int, h: Int): List<P>? {
-        // Writing and lines make gaps in the paper. Growing and shrinking the area closes them.
-        val solid = shrink(grow(mask, w, h), w, h)
+    private fun largestArea(solid: BooleanArray, w: Int, h: Int): List<P>? {
         val seen = BooleanArray(solid.size)
         val queue = IntArray(solid.size)
         var area = IntArray(0)
@@ -203,7 +344,7 @@ object PaperFinder {
             if (tail > area.size) area = queue.copyOf(tail)
         }
         if (area.size < solid.size * 0.1f) return null
-        return cornersOf(area, w, h)
+        return sidesOf(area, w, h)
     }
 
     private fun visit(at: Int, solid: BooleanArray, seen: BooleanArray, queue: IntArray, tail: Int): Int {
@@ -232,7 +373,7 @@ object PaperFinder {
 
     private class P(val x: Float, val y: Float)
 
-    private fun cornersOf(area: IntArray, w: Int, h: Int): List<P>? {
+    private fun sidesOf(area: IntArray, w: Int, h: Int): List<P>? {
         // The outline is enough: the first and last point of every row and column.
         val left = IntArray(h) { Int.MAX_VALUE }
         val right = IntArray(h) { -1 }
@@ -303,7 +444,9 @@ object PaperFinder {
     }
 
     /** A line as a point and a direction. */
-    private class Line(val x: Float, val y: Float, val dx: Float, val dy: Float)
+    private class Line(val x: Float, val y: Float, val dx: Float, val dy: Float) {
+        fun distanceTo(p: P) = abs((p.x - x) * dy - (p.y - y) * dx)
+    }
 
     private fun fit(points: List<P>): Line {
         val cx = points.sumOf { it.x.toDouble() } / points.size

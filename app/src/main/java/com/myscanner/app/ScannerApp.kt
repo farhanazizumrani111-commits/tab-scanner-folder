@@ -148,6 +148,7 @@ fun ScannerApp(viewModel: ScannerViewModel, actions: ScannerActions) {
                 })
                 Screen.CAMERA -> CameraScreen(viewModel, actions, snackbar)
                 Screen.ADDED -> AddedScreen(viewModel, actions, snackbar)
+                Screen.CORNERS -> CornersScreen(viewModel, snackbar)
                 Screen.PAGES -> PagesScreen(viewModel, actions, snackbar)
                 Screen.PAGE -> PageScreen(viewModel, snackbar)
                 Screen.SAVE -> SaveScreen(

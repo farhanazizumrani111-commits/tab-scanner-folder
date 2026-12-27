@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** [depth] says how far a screen is from the front page. */
-enum class Screen(val depth: Int) { HOME(0), ADDED(1), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2), CAMERA(1) }
+enum class Screen(val depth: Int) { HOME(0), ADDED(1), PAGES(1), PAGE(2), SAVE(2), PAST(1), READ(2), CAMERA(1), CORNERS(2) }
 
 enum class Folder(val title: String, val path: String) {
     DOWNLOADS("Downloads", Environment.DIRECTORY_DOWNLOADS),
@@ -163,9 +163,29 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         state["ownCamera"] = true
         state["retake"] = replaceLast
         go(Screen.CAMERA)
+        warmUp()
     }
 
-    /** Automatic finds the paper and takes the photo by itself. Manual keeps the whole photo. The choice is remembered. */
+    private var warm = false
+
+    /** Android runs code slowly the first few times. Doing that on a made-up page makes the first real scan quick. */
+    private fun warmUp() {
+        if (warm) return
+        warm = true
+        viewModelScope.launch(Dispatchers.Default) {
+            val width = 480
+            val height = 640
+            val light = IntArray(width * height) { if (it % width in 90..390 && it / width in 100..540) 220 else 90 }
+            val colour = IntArray(light.size)
+            repeat(8) {
+                PaperFinder.find(light, width, height, colour, null, if (it % 2 == 0) PaperFinder.QUICK else PaperFinder.FINE)
+            }
+            val page = IntArray(light.size) { if (it / width % 20 < 3) 0xFF606060.toInt() else 0xFFD8D8D8.toInt() }
+            repeat(2) { PageCleaner.clean(page.copyOf(), width, height, PageLook.DARK_TEXT) }
+        }
+    }
+
+    /** Automatic takes the photo by itself, in Manual a person does. Both make the same scan. The choice is remembered. */
     private val choices = app.getSharedPreferences("camera", Application.MODE_PRIVATE)
     private val _automatic = MutableStateFlow(choices.getBoolean("automatic", false))
     val automatic = _automatic.asStateFlow()
@@ -179,11 +199,11 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
         choices.edit { putBoolean("automatic", on) }
     }
 
-    /** A photo from our own camera. It is shown at once with nothing changed. Looks are only offered. */
-    fun addPhoto(photo: File, cutOut: Boolean, seen: Corners?) =
-        runTask("Getting your photo ready", "The photo could not be added. Please take it again") {
+    /** A photo from our own camera. It becomes a clean scan by itself, and the photo is kept as well. */
+    fun addPhoto(photo: File, seen: Corners?) =
+        runTask("Making your scan", "The photo could not be added. Please take it again") {
             try {
-                val path = withContext(Dispatchers.IO) { store.importPhoto(photo, cutOut, seen) }
+                val path = withContext(Dispatchers.IO) { store.importPhoto(photo, seen) }
                 lastTaken = seen
                 showAdded(listOf(path), replaceLast = state["retake"] ?: false)
                 turnUprightLater(path)
@@ -199,16 +219,28 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
                 runCatching { store.turnsNeeded(path).takeIf { it > 0 }?.let { store.rotate(path, it) } }.getOrNull()
             } ?: return@launch
             // Only when the page was not changed or removed meanwhile.
-            if (path in _pages.value) setPages(_pages.value.map { if (it == path) turned else it })
+            if (path in _pages.value) replacePage(path, turned)
         }
     }
 
-    /** Changes a page between the whole photo and the paper cut out of it. */
-    fun changeCut(path: String) = runTask("Looking for the paper", "Could not cut out the paper") {
-        val other = withContext(Dispatchers.IO) { store.otherCut(path) }
-            ?: throw UserMessageException("No paper was found in this photo. It helps to put the paper on a darker table.")
-        setPages(_pages.value.map { if (it == path) other else it })
+    /** The untouched photo behind a page, and where the paper is in it. */
+    fun wholePhoto(path: String): File = File(store.wholePhoto(path))
+
+    suspend fun cornersOf(path: String): Corners = withContext(Dispatchers.IO) { store.cornersOf(path) }
+
+    /** Cuts a page out again where the user put the corners. */
+    fun setCorners(path: String, corners: Corners) = runTask("Making your scan", "Could not cut out the paper") {
+        val cut = withContext(Dispatchers.IO) { store.cutAgain(path, corners) }
+        replacePage(path, cut)
+        if (screen.value == Screen.CORNERS) back()
     }
+
+    fun useWholePhoto(path: String) {
+        replacePage(path, store.wholePhoto(path))
+        back()
+    }
+
+    private fun replacePage(old: String, new: String) = setPages(_pages.value.map { if (it == old) new else it })
 
     private fun showAdded(added: List<String>, replaceLast: Boolean) {
         val before = if (replaceLast) _pages.value.dropLast(1) else _pages.value
@@ -256,14 +288,14 @@ class ScannerViewModel(app: Application, private val state: SavedStateHandle) : 
 
     fun rotatePage(path: String) = runTask("Turning the page", "Could not turn the page") {
         val turned = withContext(Dispatchers.IO) { store.rotate(path) }
-        setPages(_pages.value.map { if (it == path) turned else it })
+        replacePage(path, turned)
     }
 
     /** Changes how one page looks, or all of them. */
     fun setLook(paths: List<String>, look: PageLook) = runTask("Changing how it looks", "Could not change the page") {
         for (path in paths) {
             val changed = withContext(Dispatchers.IO) { store.withLook(path, look) }
-            if (changed != path) setPages(_pages.value.map { if (it == path) changed else it })
+            if (changed != path) replacePage(path, changed)
         }
     }
 

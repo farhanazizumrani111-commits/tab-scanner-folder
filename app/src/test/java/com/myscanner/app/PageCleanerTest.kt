@@ -34,6 +34,65 @@ class PageCleanerTest {
     }
 
     @Test
+    fun `pale writing becomes as dark as print`() {
+        for (ink in listOf(0.85f, 0.7f, 0.3f)) for (look in listOf(PageLook.DARK_TEXT, PageLook.BLACK_WHITE)) {
+            val pixels = page(ink)
+            PageCleaner.clean(pixels, width, height, look)
+            for (x in listOf(60, 300, 540)) {
+                assertTrue("$look, ink $ink at $x is only ${pixels.green(x, 411)}", pixels.green(x, 411) < 70)
+                assertTrue("$look, paper at $x is ${pixels.green(x, 425)}", pixels.green(x, 425) > 250)
+            }
+        }
+    }
+
+    @Test
+    fun `empty paper stays empty`() {
+        val random = java.util.Random(3)
+        val pixels = IntArray(width * height) { at ->
+            val level = (210f - 80f * (at % width) / width + random.nextGaussian() * 3).toInt()
+            (255 shl 24) or (level shl 16) or (level shl 8) or level
+        }
+        PageCleaner.clean(pixels, width, height, PageLook.DARK_TEXT)
+        val specks = pixels.count { (it shr 8 and 255) < 200 }
+        assertTrue("$specks specks", specks < pixels.size / 2000)
+    }
+
+    @Test
+    fun `the lines of an exercise book stay pale`() {
+        val pixels = page(ink = 0.4f)
+        for (y in 30 until height step 40) for (x in 0 until width) {
+            val paper = 235f - 110f * x / width
+            pixels[y * width + x] =
+                (255 shl 24) or ((paper * 0.83f).toInt() shl 16) or ((paper * 0.9f).toInt() shl 8) or (paper * 0.99f).toInt()
+        }
+        PageCleaner.clean(pixels, width, height, PageLook.DARK_TEXT)
+        for (x in listOf(60, 300, 540)) assertTrue("line at $x is ${pixels.green(x, 430)}", pixels.green(x, 430) > 185)
+    }
+
+    @Test
+    fun `a rim of the table goes away`() {
+        val pixels = page(ink = 0.4f)
+        for (y in 0 until height) for (x in 0 until 5) pixels[y * width + x] = 0xFF402818.toInt()
+        PageCleaner.clean(pixels, width, height, PageLook.DARK_TEXT)
+        assertTrue(pixels.green(1, 425) > 250)
+    }
+
+    @Test
+    fun `only a page gets strong writing by itself`() {
+        assertEquals(PageLook.DARK_TEXT, PageCleaner.bestLook(page(ink = 0.5f), width, height, cutOut = true))
+        assertEquals(PageLook.DARK_TEXT, PageCleaner.bestLook(page(ink = 0.5f), width, height, cutOut = false))
+        // A dark screen with bright letters would become unreadable.
+        val screen = IntArray(width * height) { if (it / width % 40 in 10..12) 0xFFE0E0E0.toInt() else 0xFF202020.toInt() }
+        assertEquals(PageLook.ORIGINAL, PageCleaner.bestLook(screen, width, height, cutOut = true))
+        // A view: blue sky over green land.
+        val view = IntArray(width * height) { at ->
+            val y = at / width
+            if (y < 350) (255 shl 24) or ((90 + y / 5) shl 16) or ((140 + y / 6) shl 8) or 235 else 0xFF4C7A36.toInt()
+        }
+        assertEquals(PageLook.ORIGINAL, PageCleaner.bestLook(view, width, height, cutOut = false))
+    }
+
+    @Test
     fun `the shadow goes away`() {
         val pixels = page(ink = 0.4f)
         PageCleaner.clean(pixels, width, height, PageLook.DARK_TEXT)

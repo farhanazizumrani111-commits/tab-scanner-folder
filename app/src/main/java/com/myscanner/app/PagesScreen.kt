@@ -194,12 +194,13 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
                             Tool(painterResource(R.drawable.ic_rotate), "Turn", ready) {
                                 path?.let(viewModel::rotatePage)
                             }
+                            Tool(painterResource(R.drawable.ic_edges), "Edges", ready) { viewModel.go(Screen.CORNERS) }
                             // With one page there is nothing to move or turn to, so those buttons stay away.
                             if (pages.size > 1) {
-                                Tool(vector(Icons.AutoMirrored.Filled.ArrowBack), "Move earlier", ready && index > 0) {
+                                Tool(vector(Icons.AutoMirrored.Filled.ArrowBack), "Earlier", ready && index > 0) {
                                     viewModel.movePage(index, -1)
                                 }
-                                Tool(vector(Icons.AutoMirrored.Filled.ArrowForward), "Move later", ready && index < pages.lastIndex) {
+                                Tool(vector(Icons.AutoMirrored.Filled.ArrowForward), "Later", ready && index < pages.lastIndex) {
                                     viewModel.movePage(index, 1)
                                 }
                             }
@@ -242,7 +243,8 @@ fun PageScreen(viewModel: ScannerViewModel, snackbar: SnackbarHostState) {
 @Composable
 fun LookPicker(path: String, enabled: Boolean, onPick: (PageLook) -> Unit) {
     val current = PageStore.lookOf(path)
-    val strip = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, current.ordinal - 1))
+    // The first three are next to "Original", which should always be easy to find.
+    val strip = rememberLazyListState(initialFirstVisibleItemIndex = if (current.forPhotos) current.ordinal - 1 else 0)
     LazyRow(
         state = strip,
         modifier = Modifier.fillMaxWidth().selectableGroup(),
